@@ -8,10 +8,12 @@
 
 DOCUMENT VERSION
 ----------------
-Version:        1.0
-Status:         Initial Software Design Specification
+Version:        1.1
+Status:         Updated Software Design Specification
 Frontend:       React + TypeScript
 UI Framework:   ENTERPRISE-UI
+Backend:        Python
+API Framework:  FastAPI
 Purpose:        Firmware exploration, extraction, binary analysis,
                 reverse engineering, and research
 
@@ -128,7 +130,8 @@ analysis results.
                                    REST / WebSocket
                                          |
                             +------------v------------+
-                            |      Analysis API       |
+                            |     Python Backend      |
+                            |        FastAPI          |
                             |                         |
                             | Project Manager         |
                             | Artifact Manager        |
@@ -138,23 +141,23 @@ analysis results.
                             +------------+------------+
                                          |
                             +------------v------------+
-                            |     Worker Scheduler    |
+                            |     Analysis Queue      |
                             +------------+------------+
                                          |
-                 +-----------------------+-----------------------+
-                 |                       |                       |
-        +--------v--------+     +--------v--------+     +--------v--------+
-        | Extraction     |     | Binary Analysis |     | RE Tools        |
-        | Workers        |     | Workers         |     | Workers         |
-        +-----------------+     +-----------------+     +-----------------+
-        | Binwalk         |     | ELF Parser      |     | Ghidra          |
-        | 7-Zip           |     | Capstone        |     | radare2         |
-        | SquashFS        |     | Architecture    |     | YARA            |
-        | CramFS          |     | Detection       |     | objdump         |
-        | JFFS2           |     | Strings         |     | readelf         |
-        | CPIO            |     | Dependencies    |     | custom tools    |
-        | TAR             |     | Diff            |     |                |
-        +-----------------+     +-----------------+     +-----------------+
+                  +----------------------+----------------------+
+                  |                      |                      |
+         +--------v--------+    +--------v--------+    +--------v--------+
+         | Extraction     |    | Binary Analysis |    | RE Tool Workers |
+         | Workers        |    | Workers         |    |                |
+         +----------------+    +-----------------+    +----------------+
+         | Binwalk        |    | LIEF            |    | Ghidra         |
+         | 7-Zip          |    | Capstone        |    | radare2        |
+         | SquashFS       |    | pyelftools      |    | YARA           |
+         | CramFS         |    | Architecture    |    | objdump        |
+         | JFFS2          |    | Detection       |    | readelf        |
+         | CPIO           |    | Strings         |    | QEMU           |
+         | TAR            |    | Dependencies    |    | custom tools   |
+         +----------------+    +-----------------+    +----------------+
 
 
 ================================================================================
@@ -330,7 +333,7 @@ The system SHALL support importing:
 
 The system SHOULD also support raw flash dumps and unknown binary files.
 
-On import, the application SHALL calculate:
+On import, the system SHALL calculate:
 
     - File size
     - MD5
@@ -423,6 +426,9 @@ model.
 
 The UI SHALL NOT depend directly on Binwalk's output format.
 
+The application SHALL remain functional for core operations even when Binwalk
+is unavailable.
+
 
 ================================================================================
 11. RECURSIVE EXTRACTION
@@ -457,6 +463,16 @@ binary, or firmware image, it SHALL become another artifact.
 Extraction depth SHALL be configurable.
 
 The system SHALL prevent infinite recursion.
+
+Each extraction operation SHALL record:
+
+    Parent artifact
+    Source offset
+    Source size
+    Extraction tool
+    Tool version
+    Extraction status
+    Generated artifacts
 
 
 ================================================================================
@@ -542,6 +558,12 @@ Unknown files SHALL still be accessible through the hex viewer.
 ================================================================================
 
 The system SHALL provide an ELF analyzer.
+
+Recommended libraries:
+
+    LIEF
+    pyelftools
+
 
 The analyzer SHALL identify:
 
@@ -637,7 +659,7 @@ Cross-references SHOULD be navigable.
 
 Ghidra SHALL be supported as a decompilation provider.
 
-Ghidra SHALL run as a backend/headless analysis worker.
+Ghidra SHALL run as a dedicated backend/headless analysis worker.
 
 The system SHALL be capable of:
 
@@ -1133,7 +1155,46 @@ Example:
 
 
 ================================================================================
-28. CUSTOM ANALYSIS ENGINE
+28. PYTHON ANALYSIS CORE
+================================================================================
+
+The primary analysis core SHALL be implemented in Python.
+
+Python SHALL be used for:
+
+    - Tool orchestration
+    - Artifact processing
+    - Analysis pipelines
+    - Binary-analysis integrations
+    - Filesystem analysis
+    - String analysis
+    - Job execution
+    - Tool adapters
+    - Report generation
+    - Rapid development of custom analyzers
+
+
+Recommended Python libraries:
+
+    FastAPI
+    Pydantic
+    LIEF
+    Capstone
+    pyelftools
+    YARA
+    NetworkX
+    r2pipe
+    Unicorn
+    angr
+    PyYAML
+
+
+Libraries SHALL be introduced only when they provide a clear capability
+benefit.
+
+
+================================================================================
+29. CUSTOM ANALYSIS ENGINE
 ================================================================================
 
 The project SHALL contain its own analysis engine.
@@ -1160,10 +1221,201 @@ External tools SHALL enhance the platform rather than define it.
 
 
 ================================================================================
-29. TOOL EXECUTION SECURITY
+30. OPTIONAL RUST PERFORMANCE LAYER
 ================================================================================
 
-Firmware SHALL be considered hostile input.
+Rust SHALL NOT be required for the initial backend.
+
+Rust MAY be introduced later for performance-critical operations.
+
+Potential Rust components include:
+
+    - High-performance firmware scanning
+    - Large-file hashing
+    - Entropy calculation
+    - Signature scanning
+    - Binary parsing
+    - Filesystem parsing
+    - Parallel artifact processing
+
+
+Rust modules MAY be exposed to Python using:
+
+    PyO3
+    maturin
+
+
+Example:
+
+    Python Backend
+          |
+          +-- Rust Scanner
+          |
+          +-- Rust Entropy Engine
+          |
+          +-- Rust Binary Parser
+
+
+Rust SHALL only be introduced where profiling demonstrates a meaningful
+performance requirement.
+
+
+================================================================================
+31. BACKEND API
+================================================================================
+
+FastAPI SHALL provide the primary HTTP API.
+
+Example API structure:
+
+    /api/projects
+    /api/projects/{id}
+    /api/projects/{id}/firmware
+    /api/projects/{id}/artifacts
+    /api/projects/{id}/filesystem
+    /api/projects/{id}/binaries
+    /api/projects/{id}/analysis
+    /api/projects/{id}/findings
+    /api/projects/{id}/jobs
+    /api/projects/{id}/reports
+    /api/tools
+    /api/tools/{id}
+    /api/search
+
+
+WebSocket endpoints SHOULD provide:
+
+    /ws/projects/{id}
+    /ws/jobs/{id}
+
+
+================================================================================
+32. JOB QUEUE
+================================================================================
+
+The backend SHALL use a job queue for expensive analysis.
+
+The queue SHOULD support:
+
+    Priority
+    Retry
+    Cancellation
+    Timeouts
+    Resource limits
+    Dependencies
+    Progress reporting
+    Persistent job state
+
+
+Possible implementation:
+
+    FastAPI
+        |
+        v
+    Redis / Queue
+        |
+        +-- Extraction Worker
+        +-- Binary Worker
+        +-- Ghidra Worker
+        +-- YARA Worker
+        +-- Custom Analysis Worker
+
+
+The exact queue implementation MAY be selected during implementation.
+
+
+================================================================================
+33. TOOL WORKERS
+================================================================================
+
+Each tool SHALL be isolated behind an adapter.
+
+Example:
+
+    ToolAdapter
+        |
+        +-- BinwalkAdapter
+        +-- GhidraAdapter
+        +-- YaraAdapter
+        +-- CapstoneAdapter
+        +-- Radare2Adapter
+        +-- QemuAdapter
+
+
+Each adapter SHALL:
+
+    - Validate input
+    - Construct command
+    - Execute tool
+    - Capture stdout
+    - Capture stderr
+    - Enforce timeout
+    - Enforce resource limits
+    - Parse output
+    - Convert output into artifacts/results
+    - Store tool version
+    - Record execution metadata
+
+
+================================================================================
+34. TOOL DISCOVERY
+================================================================================
+
+The application SHALL detect installed tools.
+
+Example:
+
+    TOOL STATUS
+
+    Binwalk       INSTALLED    3.x
+    Ghidra        INSTALLED    12.x
+    Capstone      INSTALLED    5.x
+    radare2       INSTALLED    6.x
+    YARA          INSTALLED    4.x
+    QEMU          NOT FOUND
+    7-Zip         INSTALLED
+
+
+The system SHALL clearly identify missing optional dependencies.
+
+The application SHALL not fail completely because an optional tool is absent.
+
+
+================================================================================
+35. TOOL CONTAINERIZATION
+================================================================================
+
+Tools SHOULD be packaged into isolated environments where practical.
+
+Example:
+
+    tools/
+        binwalk/
+            Dockerfile
+
+        ghidra/
+            Dockerfile
+
+        yara/
+            Dockerfile
+
+        radare2/
+            Dockerfile
+
+
+This SHALL simplify:
+
+    Version management
+    Dependency management
+    Reproducibility
+    Isolation
+
+
+================================================================================
+36. SECURITY ARCHITECTURE
+================================================================================
+
+Firmware SHALL be treated as hostile input.
 
 Analysis tools SHALL NOT execute directly against the host environment.
 
@@ -1197,56 +1449,73 @@ Workers SHOULD have:
 
 The system SHALL prevent analysis jobs from affecting the host system.
 
-
-================================================================================
-30. RECOMMENDED BACKEND
-================================================================================
-
-Preferred backend architecture:
-
-    React + TypeScript
-            |
-        REST/WebSocket
-            |
-          Rust
-            |
-    Analysis Scheduler
-            |
-      +-----+------+
-      |            |
-    Rust Core    Workers
-                   |
-          +--------+---------+
-          |        |         |
-        Python   Ghidra    Native Tools
-
-
-Rust is recommended for:
-
-    - API server
-    - Artifact management
-    - Binary parsing
-    - Signature engine
-    - Entropy
-    - Job scheduling
-    - Worker management
-    - Security boundaries
-
-
-Python MAY be used for:
-
-    - Reverse-engineering integrations
-    - Analysis scripts
-    - Rapidly developed parsers
-    - Tool adapters
-    - ML-based analysis
-
-
-Ghidra SHALL operate as a dedicated analysis worker.
+If dynamic firmware emulation is introduced, it SHALL use a stronger isolation
+boundary than normal static analysis.
 
 
 ================================================================================
-31. PROJECT DIRECTORY
+37. STORAGE
+================================================================================
+
+The system SHALL separate:
+
+    Original firmware
+    Derived artifacts
+    Analysis results
+    Metadata
+    Reports
+    Logs
+
+
+Recommended storage model:
+
+    Object/File Storage
+        |
+        +-- Original firmware
+        +-- Extracted files
+        +-- Generated artifacts
+        +-- Reports
+
+    Database
+        |
+        +-- Projects
+        +-- Artifacts
+        +-- Relationships
+        +-- Analysis results
+        +-- Findings
+        +-- Jobs
+        +-- Tool metadata
+
+
+The database SHALL NOT be used as the primary storage mechanism for large
+binary artifacts.
+
+
+================================================================================
+38. DATABASE
+================================================================================
+
+The initial implementation SHOULD use PostgreSQL.
+
+The database SHALL store:
+
+    Projects
+    Firmware metadata
+    Artifacts
+    Artifact relationships
+    Analysis results
+    Findings
+    Jobs
+    Tool definitions
+    Tool executions
+    Users/settings if authentication is introduced
+
+
+Large binary files SHALL remain in filesystem/object storage.
+
+
+================================================================================
+39. PROJECT DIRECTORY
 ================================================================================
 
 Recommended repository:
@@ -1267,15 +1536,19 @@ Recommended repository:
     |       +-- graph/
     |       +-- analysis/
     |
-    +-- server/
+    +-- backend/
     |   |
-    |   +-- api/
-    |   +-- projects/
-    |   +-- artifacts/
-    |   +-- jobs/
-    |   +-- tools/
-    |   +-- workers/
-    |   +-- websocket/
+    |   +-- app/
+    |       +-- api/
+    |       +-- projects/
+    |       +-- artifacts/
+    |       +-- analysis/
+    |       +-- jobs/
+    |       +-- tools/
+    |       +-- workers/
+    |       +-- websocket/
+    |       +-- storage/
+    |       +-- security/
     |
     +-- core/
     |   |
@@ -1298,6 +1571,7 @@ Recommended repository:
     |   +-- capstone/
     |   +-- radare2/
     |   +-- yara/
+    |   +-- qemu/
     |
     +-- workers/
     |   |
@@ -1306,12 +1580,22 @@ Recommended repository:
     |   +-- decompilation/
     |   +-- scanning/
     |
+    +-- rust/
+    |   |
+    |   +-- scanner/
+    |   +-- entropy/
+    |   +-- binary/
+    |
     +-- docs/
     +-- tests/
 
 
+The rust/ directory SHALL remain optional and may not exist during the initial
+implementation.
+
+
 ================================================================================
-32. INITIAL APPLICATION PAGES
+40. APPLICATION PAGES
 ================================================================================
 
 The initial frontend SHALL contain:
@@ -1339,7 +1623,7 @@ The initial frontend SHALL contain:
 
 
 ================================================================================
-33. PROJECT DASHBOARD
+41. PROJECT DASHBOARD
 ================================================================================
 
 The dashboard SHALL provide a high-level overview.
@@ -1385,7 +1669,7 @@ The dashboard SHALL provide shortcuts to:
 
 
 ================================================================================
-34. FINDINGS SYSTEM
+42. FINDINGS SYSTEM
 ================================================================================
 
 Analysis engines SHALL be capable of generating Findings.
@@ -1416,7 +1700,7 @@ Each finding SHALL reference the artifact that generated it.
 
 
 ================================================================================
-35. REPORTING
+43. REPORTING
 ================================================================================
 
 The system SHALL generate reports containing:
@@ -1446,7 +1730,7 @@ Reports SHOULD support:
 
 
 ================================================================================
-36. EXPORT
+44. EXPORT
 ================================================================================
 
 Users SHALL be able to export:
@@ -1466,7 +1750,7 @@ Exports SHALL preserve artifact metadata where possible.
 
 
 ================================================================================
-37. SEARCH
+45. SEARCH
 ================================================================================
 
 Global search SHALL search:
@@ -1488,7 +1772,7 @@ Search results SHALL link directly to the corresponding artifact and viewer.
 
 
 ================================================================================
-38. FUTURE ANALYSIS FEATURES
+46. FUTURE ANALYSIS FEATURES
 ================================================================================
 
 The architecture SHOULD allow future support for:
@@ -1515,7 +1799,7 @@ The architecture SHOULD allow future support for:
 
 
 ================================================================================
-39. FIRMWARE EMULATION
+47. FIRMWARE EMULATION
 ================================================================================
 
 A future subsystem SHOULD support:
@@ -1550,7 +1834,7 @@ Potential features:
 
 
 ================================================================================
-40. REVERSE ENGINEERING WORKFLOW
+48. REVERSE ENGINEERING WORKFLOW
 ================================================================================
 
 Typical workflow:
@@ -1599,64 +1883,398 @@ Typical workflow:
 
 
 ================================================================================
-41. CORE DESIGN PRINCIPLE
+49. ANALYSIS PIPELINE
 ================================================================================
 
-The application SHALL NOT be:
+The backend SHOULD implement a pipeline architecture.
 
-    "A web interface for Binwalk."
+Example:
+
+    Firmware Import
+          |
+          v
+    Hashing
+          |
+          v
+    Signature Detection
+          |
+          v
+    Structure Extraction
+          |
+          v
+    Artifact Registration
+          |
+          v
+    Artifact Classification
+          |
+          +-----------------------------+
+          |                             |
+          v                             v
+    Filesystem Analysis           Binary Analysis
+          |                             |
+          v                             v
+    File Classification          Architecture Detection
+          |                             |
+          v                             v
+    Configuration                Disassembly
+    Analysis                          |
+          |                           v
+          |                       Ghidra
+          |                           |
+          +-------------+-------------+
+                        |
+                        v
+                  String Analysis
+                        |
+                        v
+                  YARA Analysis
+                        |
+                        v
+                    Findings
+                        |
+                        v
+                  Artifact Graph
 
 
-The application SHALL be:
-
-    "An extensible firmware reverse-engineering workbench."
-
-
-Binwalk, Ghidra, Capstone, radare2, YARA, objdump, readelf, 7-Zip and other
-tools SHALL be treated as analysis providers.
-
-The application's own artifact model, analysis engine, project system,
-relationship graph, job system, and ENTERPRISE-UI workspace SHALL remain the
-central architecture.
+Individual stages SHALL be independently executable.
 
 
 ================================================================================
-42. MVP IMPLEMENTATION PRIORITY
+50. ANALYSIS REPRODUCIBILITY
 ================================================================================
 
-PHASE 1
--------
+Every analysis result SHALL record:
+
+    Tool name
+    Tool version
+    Analyzer version
+    Configuration
+    Input artifact hash
+    Start time
+    End time
+    Parameters
+    Exit code
+    Output hash where applicable
+
+
+This allows analysis to be reproduced later.
+
+Changing a tool version SHOULD cause the application to identify previously
+generated results as potentially stale.
+
+
+================================================================================
+51. ANALYSIS CACHE
+================================================================================
+
+The system SHOULD cache analysis results.
+
+The cache key SHOULD incorporate:
+
+    Artifact SHA-256
+    Analyzer
+    Analyzer version
+    Analyzer configuration
+
+
+Example:
+
+    SHA256 + "elf-analyzer" + "1.0"
+        |
+        v
+    Cached result
+
+
+Identical artifacts SHALL NOT needlessly be analyzed multiple times.
+
+
+================================================================================
+52. CUSTOM ANALYZER SDK
+================================================================================
+
+The application SHOULD eventually provide an SDK for creating custom
+analyzers.
+
+Example:
+
+    class FirmwareAnalyzer:
+
+        name = "example-analyzer"
+
+        def supports(self, artifact):
+            ...
+
+        def analyze(self, artifact):
+            ...
+
+
+Analyzers SHALL be capable of returning:
+
+    Artifacts
+    Findings
+    Relationships
+    Metadata
+    Strings
+    Functions
+    References
+    Analysis results
+
+
+This allows the application to grow beyond the initial toolset.
+
+
+================================================================================
+53. ANALYZER CAPABILITY SYSTEM
+================================================================================
+
+Each analyzer SHALL declare its capabilities.
+
+Example:
+
+    Analyzer:
+        ELF Analyzer
+
+    Supports:
+        ELF
+
+    Produces:
+        Architecture
+        Sections
+        Segments
+        Symbols
+        Dependencies
+
+
+Another:
+
+    Analyzer:
+        Web Analyzer
+
+    Supports:
+        Directory
+        Filesystem
+
+    Produces:
+        HTML
+        JavaScript
+        CSS
+        Endpoints
+        Web Assets
+
+
+The scheduler SHALL automatically determine which analyzers can process a
+given artifact.
+
+
+================================================================================
+54. AUTOMATIC ANALYSIS
+================================================================================
+
+After firmware import, the system SHOULD automatically construct an analysis
+plan.
+
+Example:
+
+    Firmware
+       |
+       +-- Signature Scan
+       |
+       +-- Entropy
+       |
+       +-- Extraction
+       |
+       +-- Artifact Classification
+       |
+       +-- Filesystem Analysis
+       |
+       +-- Binary Analysis
+       |
+       +-- Strings
+       |
+       +-- YARA
+       |
+       +-- Findings
+
+
+Users SHALL also be able to manually execute individual analyzers.
+
+
+================================================================================
+55. MANUAL ANALYSIS
+================================================================================
+
+Users SHALL be able to right-click or otherwise invoke:
+
+    Analyze
+    Extract
+    Disassemble
+    Decompile
+    Run YARA
+    Calculate Entropy
+    Extract Strings
+    Compare
+    Search
+    Export
+    Open Hex Viewer
+    Open Graph
+
+
+This SHALL allow analysts to experiment without running the complete
+automatic pipeline.
+
+
+================================================================================
+56. ARTIFACT CONTEXT MENU
+================================================================================
+
+Example:
+
+    /usr/sbin/httpd
+
+    +--------------------------------+
+    | Open                           |
+    | Open Hex Viewer                |
+    | Analyze ELF                    |
+    | Disassemble                   |
+    | Decompile                     |
+    | Extract Strings                |
+    | Run YARA                       |
+    | View Dependencies              |
+    | View Cross References          |
+    | Add Bookmark                   |
+    | Compare With...                |
+    | Export                         |
+    +--------------------------------+
+
+
+Available actions SHALL depend on artifact capabilities.
+
+
+================================================================================
+57. LOGGING
+================================================================================
+
+The backend SHALL maintain structured logs.
+
+Logs SHALL include:
+
+    Timestamp
+    Severity
+    Component
+    Project
+    Job
+    Artifact
+    Tool
+    Message
+
+
+Tool stdout and stderr SHOULD be retained for debugging.
+
+Sensitive output SHOULD be handled carefully.
+
+
+================================================================================
+58. TESTING
+================================================================================
+
+The project SHALL include:
+
+    Unit tests
+    Integration tests
+    Tool adapter tests
+    Artifact model tests
+    Signature tests
+    Filesystem extraction tests
+    Binary parser tests
+    API tests
+    WebSocket tests
+    Frontend tests
+    End-to-end tests
+
+
+The project SHOULD maintain a corpus of known firmware samples for regression
+testing.
+
+Tests SHALL verify:
+
+    Correct extraction
+    Correct offsets
+    Correct filesystem detection
+    Correct architecture detection
+    Correct binary classification
+    Correct artifact relationships
+
+
+================================================================================
+59. OBSERVABILITY
+================================================================================
+
+The application SHOULD expose:
+
+    Worker status
+    Queue depth
+    Job duration
+    Tool execution time
+    CPU usage
+    Memory usage
+    Storage usage
+    Analysis failures
+    Tool failures
+
+
+The administrator SHOULD be able to determine why an analysis failed.
+
+
+================================================================================
+60. INITIAL IMPLEMENTATION PHASES
+================================================================================
+
+PHASE 1 - FOUNDATION
+--------------------
 
     - React + TypeScript frontend
     - ENTERPRISE-UI integration
+    - Python backend
+    - FastAPI
     - Project management
     - Firmware upload
     - Artifact storage
     - SHA-256 hashing
-    - Signature scanner
-    - Binwalk integration
-    - Recursive extraction
-    - Filesystem explorer
-    - Job system
+    - Database
+    - Basic job system
     - WebSocket progress
 
 
-PHASE 2
--------
+PHASE 2 - FIRMWARE DISCOVERY
+----------------------------
 
-    - ELF parser
+    - Custom signature engine
+    - Binwalk integration
+    - Firmware structure detection
+    - Recursive extraction
+    - Filesystem explorer
+    - Artifact model
+    - Artifact relationships
+
+
+PHASE 3 - BINARY ANALYSIS
+-------------------------
+
+    - LIEF
+    - pyelftools
     - Architecture detection
+    - ELF analyzer
     - Strings analyzer
     - Hex viewer
     - Entropy analyzer
     - Binary metadata
-    - Findings system
 
 
-PHASE 3
--------
+PHASE 4 - REVERSE ENGINEERING
+-----------------------------
 
-    - Capstone disassembly
+    - Capstone
+    - Disassembly viewer
     - Ghidra integration
     - Decompiled code viewer
     - Function browser
@@ -1664,38 +2282,53 @@ PHASE 3
     - Cross references
 
 
-PHASE 4
--------
+PHASE 5 - INTELLIGENCE
+----------------------
 
     - YARA
-    - Artifact graph
+    - Findings
     - Configuration analyzer
-    - Embedded web application analyzer
-    - Advanced search
+    - Web application analyzer
+    - Artifact graph
+    - Global search
 
 
-PHASE 5
--------
+PHASE 6 - COMPARISON
+--------------------
 
     - Firmware diff
-    - Reporting
-    - Export system
-    - Custom signature engine
-    - Additional filesystem parsers
+    - Binary diff
+    - Function diff
+    - Filesystem diff
+    - Analysis comparison
 
 
-PHASE 6
--------
+PHASE 7 - ADVANCED RESEARCH
+---------------------------
 
     - QEMU
     - Firmware emulation
     - Dynamic analysis
-    - GDB integration
-    - Runtime inspection
+    - GDB
+    - Syscall tracing
+    - Symbolic execution
+    - Vulnerability detection
+
+
+PHASE 8 - PERFORMANCE
+---------------------
+
+Only after profiling:
+
+    - Identify CPU-heavy operations
+    - Implement selected components in Rust
+    - Expose Rust components through PyO3
+    - Benchmark against Python implementation
+    - Retain Python implementation where performance is sufficient
 
 
 ================================================================================
-43. SUCCESS CRITERIA
+61. SUCCESS CRITERIA
 ================================================================================
 
 The application SHALL allow a user to take an unknown firmware image and
@@ -1749,7 +2382,7 @@ without losing the relationship between any of those objects.
 
 
 ================================================================================
-44. FINAL ARCHITECTURAL GOAL
+62. FINAL ARCHITECTURAL GOAL
 ================================================================================
 
 The ultimate architecture SHALL resemble:
@@ -1776,7 +2409,7 @@ The ultimate architecture SHALL resemble:
                            +--------+--------+
                                     |
                            +--------v--------+
-                           | Analysis Jobs  |
+                           | Analysis Queue |
                            +--------+--------+
                                     |
                +--------------------+--------------------+
@@ -1786,10 +2419,18 @@ The ultimate architecture SHALL resemble:
                +--------------------+--------------------+
                                     |
                            +--------v--------+
-                           | ENTERPRISE-UI  |
-                           |    Workspace   |
+                           | Python Backend  |
+                           |     FastAPI     |
+                           +--------+--------+
+                                    |
+                           +--------v--------+
+                           | React + TS      |
+                           | ENTERPRISE-UI   |
                            +-----------------+
 
+
+Rust SHALL remain an optional performance layer rather than a mandatory
+backend dependency.
 
 The application SHALL ultimately function as a complete firmware laboratory,
 not simply as a collection of command-line tools exposed through a web UI.

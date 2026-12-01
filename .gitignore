@@ -1,0 +1,11 @@
+/data
+node_modules
+frontend/dist
+frontend/.vendor
+*.part
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/

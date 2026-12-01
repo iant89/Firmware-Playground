@@ -1,0 +1,105 @@
+/* Layout-only rules. Colors, spacing and type come from ENTERPRISE-UI tokens. */
+.fp-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.fp-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.fp-facts dt {
+  opacity: 0.7;
+}
+
+.fp-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fp-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.fp-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.fp-job-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.fp-job-list li {
+  display: grid;
+  gap: 4px;
+}
+
+.fp-log {
+  margin: 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  font-size: 0.85em;
+  max-height: 160px;
+  overflow: auto;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--eui-color-background, #1b1f23);
+}
+
+/* Phones: stack facts and keep the page free of horizontal scroll. */
+@media (max-width: 600px) {
+  .fp-facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .fp-facts dt {
+    margin-top: 8px;
+  }
+}
+
+/* Startup splash. */
+.fp-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: #14171c;
+  transition: opacity 400ms ease;
+}
+
+.fp-splash[data-fading='true'] {
+  opacity: 0;
+}
+
+.fp-splash-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-splash {
+    transition: none;
+  }
+}
