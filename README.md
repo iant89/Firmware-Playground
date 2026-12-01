@@ -11,10 +11,37 @@ backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds,
               firmware discovery (app/discovery), binary analyzers (app/analysis)
               and tool providers (app/tools)
 frontend/     React + TypeScript UI on ENTERPRISE-UI
-scripts/      vendor-enterprise-ui.sh rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
+scripts/      install.sh installs the whole stack on a Linux server; vendor-enterprise-ui.sh
+              rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
 assets/brand/ brand kit (icons, favicons, splash). Web copies live in frontend/public/
 docs/         design specification and visual identity prompt
 ```
+
+## Install on a Linux server
+
+`scripts/install.sh` installs Firmware Playground natively with everything it needs: system packages, Python 3.12+, Node.js 22.12+ (a private copy under the install directory when the system one is too old), PostgreSQL with its own role and database, the backend virtual environment, the production frontend build, an nginx site for the web UI and a systemd service for the API.
+
+```bash
+git clone https://github.com/iant89/Firmware-Playground.git
+cd Firmware-Playground
+sudo ./scripts/install.sh
+```
+
+Then open `http://<host>:8000`. Common options:
+
+| Option | Meaning |
+| --- | --- |
+| `--with-binwalk` | Also install Binwalk and the extractors it calls |
+| `--with-ghidra --ghidra-url URL --ghidra-sha256 HASH` | Also install Ghidra (and a JDK 21) from a release zip, checked against its SHA-256 |
+| `--web-port PORT` / `--api-port PORT` | Port nginx serves the UI on (default 8000) and local API port (default 8080) |
+| `--prefix DIR` / `--data-dir DIR` | Install directory (default `/opt/firmware-playground`) and data directory (default `/var/lib/firmware-playground`) |
+| `--ref REF` | Clone this branch or tag instead of using the checkout the script is in |
+| `--no-nginx` / `--no-service` | Skip the web server or the API service |
+| `-y` | Do not ask for confirmation |
+
+Run `./scripts/install.sh --help` for the full list. Running it again upgrades in place and keeps the data, the database and its credentials. Settings go in `/etc/firmware-playground/firmware-playground.env` (the `FP_*` variables below); restart with `systemctl restart firmware-playground`. Every run writes a full log to `/var/log/firmware-playground/`.
+
+It supports apt (Debian, Ubuntu), dnf (Fedora, RHEL), pacman (Arch) and zypper (openSUSE). The distribution must offer Python 3.12 or newer; on Ubuntu releases older than 24.04 the installer adds the deadsnakes PPA for it. Debian 12 ships Python 3.11, so use Debian 13 or Docker there.
 
 ## Prerequisites
 
