@@ -245,3 +245,32 @@ class YaraRuleRow(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class ResearchRunRow(Base):
+    """One dynamic analysis run (spec sections 46 and 47): an emulation with syscall tracing and optional GDB
+    breakpoints, or a symbolic execution. The run happens in the isolated research worker; the full result is a
+    JSON file under the project directory (`result_path`), and the row keeps what lists and filters need."""
+
+    __tablename__ = "research_runs"
+    __table_args__ = (Index("ix_research_runs_project_created", "project_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"), index=True)
+    # The extracted filesystem used as the emulated root (`qemu -L`), when there is one.
+    rootfs_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True)
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))  # emulate | symbolic
+    # queued | running | complete | failed | refused | cancelled
+    status: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(255))
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # Worker identity, isolation report and tool versions at the time of the run (spec section 50).
+    worker: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    started_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    ended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

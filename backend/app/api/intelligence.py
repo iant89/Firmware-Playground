@@ -70,6 +70,7 @@ async def list_findings(
     source: Annotated[list[str] | None, Query()] = None,
     artifact_id: Annotated[str | None, Query(max_length=32)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
+    category_prefix: Annotated[list[str] | None, Query(max_length=10)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
 ) -> FindingsPageOut:
@@ -79,6 +80,9 @@ async def list_findings(
     base = [FindingRow.project_id == project_id]
     if artifact_id:
         base.append(FindingRow.artifact_id == artifact_id)
+    if category_prefix:
+        # Phase 7: vulnerability patterns ("vuln:") and dynamic behaviour ("dynamic:") are listed on their own.
+        base.append(or_(*[FindingRow.category.startswith(p[:64], autoescape=True) for p in category_prefix]))
     if q and q.strip():
         pattern = _like(q.strip())
         base.append(or_(FindingRow.title.ilike(pattern, escape="\\"), FindingRow.value.ilike(pattern, escape="\\"), FindingRow.category.ilike(pattern, escape="\\")))
