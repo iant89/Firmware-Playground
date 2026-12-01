@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis in review).
 
 ---
 
@@ -86,23 +86,46 @@ Open for Phase 2 (needs Ian locally):
 
 Not done in Phase 2, and why:
 
-- **Dedicated file viewers** (JSON, XML, HTML, images, SQLite, archive listings): Partial. Text and hex previews only. The full hex viewer is a Phase 3 item; the others fit best with it.
+- **Dedicated file viewers** (JSON, XML, HTML, images, SQLite, archive listings): Partial. Phase 3 added JSON, image and SQLite viewers and the full hex viewer. XML, HTML and archive listings still show as text or hex.
 - **Native CramFS, JFFS2, ext, UBI and 7-Zip extraction**: Skipped for now. Detected natively, extracted through Binwalk when installed. Writing safe parsers for each is a large job; Binwalk already wraps proven tools.
 - **FIT image contents**: Skipped. FIT images and device trees are detected and scanned for embedded payloads, but their nodes are not parsed into artifacts yet.
 - **Tool containers and network isolation** (spec sections 35 and 36): Partial. Extractors run in separate processes with kernel resource limits and a scrubbed environment, and the API container runs as non-root with no capabilities and `no-new-privileges`. Per-tool containers and blocking network access for tools are not done; they need a container runtime the API can drive.
 - **Discovery cancellation**: Not started, with the rest of the job system's cancellation work.
+
 ## Phase 3: Binary Analysis
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| LIEF | Not started | |
-| pyelftools | Not started | |
-| Architecture detection | Not started | |
-| ELF analyzer | Not started | |
-| Strings analyzer | Not started | |
-| Hex viewer | Not started | |
-| Entropy analyzer | Not started | Whole-file entropy exists from Phase 1. Windowed entropy is not started. |
-| Binary metadata | Not started | |
+| LIEF | Done | `lief==1.0.0`, registered as a tool with its version. Primary ELF parser and PE header reader. Runs only inside the analysis sandbox. |
+| pyelftools | Done | `pyelftools==0.33`. Cross-checks LIEF, reads the symbol table and debug info, maps strings to ELF sections, and is the fallback when LIEF refuses a file. |
+| Architecture detection | Done | `backend/app/analysis/architecture.py`. Headers first (ELF, PE, Mach-O, uImage), then instruction-idiom scoring for raw code: MIPS BE/LE, ARM LE/BE, Thumb, AArch64, PowerPC, x86, x86-64, RISC-V, SuperH. Reports a confidence and the candidates, and refuses to guess on compressed or encrypted data (entropy above 7.5). ELF results always set the artifact's architecture; heuristics only fill an empty value at medium or high confidence. |
+| ELF analyzer | Done | Section 14: header, ABI (EABI version and float ABI, MIPS o32/n32/n64 and ISA, RISC-V, PPC64), interpreter, SONAME, RPATH/RUNPATH, needed libraries, sections, segments, symbols, imports and exports, relocations, dynamic entries, hardening (NX, PIE, RELRO, stack canary, FORTIFY) and stripped/debug-info state. Large tables are capped. Binaries tab lists every ELF in the project. |
+| Strings analyzer | Done | Section 19: ASCII, UTF-8, UTF-16LE and UTF-16BE, configurable minimum length. Classifies URLs, IPv4/IPv6, emails, paths, shell commands, credentials, private keys and certificates, hashes, versions and more; findings carry a severity. Strings are tagged with their ELF section. Filtered and paged by the server. Runs automatically on the firmware image and on demand on any file. |
+| Hex viewer | Done | Section 17: virtualized over files of any size (64 KiB pages, LRU cache), go to offset, hex/text/regex search on the server, selection with a data inspector (integers in both byte orders, floats, strings), bookmarks and annotations stored per artifact, a boundaries list (layout, child artifacts, ELF sections) and an entropy strip. Read-only. |
+| Entropy analyzer | Done | Section 18: windowed Shannon entropy (window configurable, default 4 KiB), downsampled for the chart, with regions classified as empty, low, code, high or random. Clicking the chart or a region opens the hex viewer at that offset. |
+| Binary metadata | Done | Format identification, magic bytes, architecture with confidence, byte statistics, image dimensions, SQLite header, PE machine, subsystem, entry point and imports. |
+| Dedicated viewers (from Phase 2) | Partial | JSON tree, image (MIME taken from the bytes, shown only through `<img>`) and SQLite (private read-only copy, `trusted_schema` off, views and triggers listed but never run, first 200 rows). XML, HTML and archive listings are not built. |
+| Analyzer capabilities, caching, reproducibility | Done | Sections 50, 51, 53 to 55. Each analyzer declares what it supports and produces, its tools, its config and when it runs automatically. Results are cached by content hash, analyzer version, tool versions and config hash; each result row records those plus timings, so a result is marked stale when an analyzer or tool version changes. Analysis runs automatically after discovery, and any analyzer can be run by hand per file. |
+
+Phase 3 checks:
+
+- Backend: 129 pytest tests pass, 1 skipped (51 new). Entropy, strings (encodings, overlap, classification, ELF sections), architecture (headers, heuristics, random data), ELF (cross-compiled ARM PIE and MIPS shared-library fixtures, junk input), metadata, SQLite (hostile schema), the sandbox (timeout, memory limit), capabilities, the cache and search, plus API tests over a synthetic firmware with ELF, SQLite, JSON, PNG and passwd files.
+- Frontend: 43 Vitest tests (17 new), typecheck and build.
+- End-to-end browser run against the real API: upload, automatic analysis, entropy chart click to hex, data inspector, strings findings, Binaries tab to Files, ELF view, SQLite, JSON and image viewers. No horizontal scroll at phone width.
+
+Open for Phase 3 (needs Ian locally):
+
+- `docker compose up --build`: check that the LIEF wheel installs in `python:3.13-slim` and that the analysis worker's 2 GB address-space limit leaves room for LIEF on big binaries. Not run here (no Docker daemon).
+- A real vendor firmware, to see how long automatic analysis takes and whether the architecture heuristic agrees with the ELF headers.
+
+Not done in Phase 3, and why:
+
+- **Hex patching**: Not started. The viewer is read-only. The spec says a patch makes a new derived artifact; that needs the derived-artifact write path and fits with Phase 5 or later.
+- **Strings on every extracted file automatically**: Skipped on purpose. It runs on the firmware image automatically and on any file on demand. Running it on thousands of files would cost far more storage than it is worth.
+- **Annotations on extracted files survive re-discovery**: Not done. Re-running discovery creates new artifact IDs, so annotations on extracted files are lost (annotations on the firmware image are kept).
+- **Heuristic architecture detection**: Partial. Limited to the ISAs listed above. Others are only found from headers.
+- **Structure tab to hex link**: Not done. Layout entries are in the hex viewer's boundaries list instead.
+- **Per-tool containers and network isolation**: Still partial, as in Phase 2. Analyzers run in a sandboxed child process with rlimits and a timeout.
 
 ## Phase 4: Reverse Engineering
 
