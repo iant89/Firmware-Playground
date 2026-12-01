@@ -4,10 +4,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app import __version__
+from app.api import discovery as discovery_api
 from app.api import routes, ws
 from app.config import Settings, get_settings
 from app.db.base import make_engine, make_sessionmaker
 from app.db.migrate import upgrade_to_head
+from app.jobs.discovery import DiscoveryService
 from app.jobs.runner import JobRunner
 from app.storage.files import FileStore
 from app.websocket.hub import Hub
@@ -25,12 +28,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         files = FileStore(settings.data_dir)
         hub = Hub()
         runner = JobRunner(sessions, hub, files, workers=settings.job_workers)
+        discovery = DiscoveryService(settings, runner)
         app.state.settings = settings
         app.state.engine = engine
         app.state.sessions = sessions
         app.state.files = files
         app.state.hub = hub
         app.state.runner = runner
+        app.state.discovery = discovery
         await runner.start()
         try:
             yield
@@ -38,7 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await runner.stop()
             await engine.dispose()
 
-    app = FastAPI(title="Firmware Playground API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Firmware Playground API", version=__version__, lifespan=lifespan)
     app.include_router(routes.router)
+    app.include_router(discovery_api.router)
     app.include_router(ws.router)
     return app

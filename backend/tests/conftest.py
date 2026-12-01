@@ -39,6 +39,8 @@ def settings(tmp_path: Path) -> Settings:
         data_dir=tmp_path / "data",
         max_upload_bytes=1024 * 1024,
         job_workers=2,
+        # Tests that need Binwalk turn it on themselves, so results do not depend on the host.
+        binwalk_enabled=False,
     )
 
 

@@ -48,3 +48,35 @@ def test_downgrade_to_base_removes_application_tables(settings: Settings) -> Non
     assert not ({"projects", "artifacts", "jobs"} & tables)
     upgrade_to_head(settings.database_url)  # and it comes back up cleanly
     assert asyncio.run(_schema_diff(settings.database_url)) == []
+
+
+async def _execute(url: str, *statements: str) -> list:
+    engine = create_async_engine(url)
+    rows: list = []
+    async with engine.begin() as connection:
+        for statement in statements:
+            result = await connection.execute(text(statement))
+            if result.returns_rows:
+                rows = [tuple(r) for r in result.all()]
+    await engine.dispose()
+    return rows
+
+
+def test_phase_2_migration_moves_storage_paths(settings: Settings) -> None:
+    from alembic import command
+
+    from app.db.migrate import _alembic_config
+
+    command.upgrade(_alembic_config(settings.database_url), "45ecc23fb810")
+    asyncio.run(
+        _execute(
+            settings.database_url,
+            "INSERT INTO projects (id, name, description, created_at) VALUES ('proj_1', 'p', '', 1)",
+            "INSERT INTO artifacts (id, project_id, kind, name, path, created_at, analysis_status) "
+            "VALUES ('art_1', 'proj_1', 'firmware', 'router.bin', 'firmware/original.bin', 1, 'complete')",
+        )
+    )
+    upgrade_to_head(settings.database_url)
+    rows = asyncio.run(_execute(settings.database_url, "SELECT path, storage_path, file_type, depth FROM artifacts"))
+    assert rows == [("/router.bin", "firmware/original.bin", "FIRMWARE", 0)]
+    downgrade_to_base(settings.database_url)

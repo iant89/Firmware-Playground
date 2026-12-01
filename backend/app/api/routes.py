@@ -61,13 +61,25 @@ async def get_project(project_id: str, session: Session) -> ProjectOut:
 
 
 @router.get("/projects/{project_id}/artifacts", response_model=list[ArtifactOut])
-async def list_artifacts(project_id: str, session: Session) -> list[ArtifactOut]:
+async def list_artifacts(
+    project_id: str,
+    session: Session,
+    parent_id: Annotated[str | None, Query(max_length=32)] = None,
+    file_type: Annotated[str | None, Query(max_length=32)] = None,
+    kind: Annotated[str | None, Query(max_length=32)] = None,
+    limit: Annotated[int, Query(ge=1, le=5000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ArtifactOut]:
+    """Artifacts in creation order. Filter by parent, section 13 type or kind; page with limit/offset."""
     await require_project(session, project_id)
-    rows = (
-        await session.scalars(
-            select(ArtifactRow).where(ArtifactRow.project_id == project_id).order_by(ArtifactRow.created_at)
-        )
-    ).all()
+    query = select(ArtifactRow).where(ArtifactRow.project_id == project_id)
+    if parent_id is not None:
+        query = query.where(ArtifactRow.parent_id == parent_id)
+    if file_type is not None:
+        query = query.where(ArtifactRow.file_type == file_type.upper())
+    if kind is not None:
+        query = query.where(ArtifactRow.kind == kind)
+    rows = (await session.scalars(query.order_by(ArtifactRow.created_at, ArtifactRow.id).offset(offset).limit(limit))).all()
     return [artifact_out(row) for row in rows]
 
 
@@ -135,15 +147,20 @@ async def upload_firmware(
         raise
 
     now = now_ms()
+    firmware_name = display_name(name)
     artifact = ArtifactRow(
         id=new_id("art_"),
         project_id=project_id,
         parent_id=None,
         kind="firmware",
-        name=display_name(name),
-        path=ORIGINAL_RELPATH,
+        file_type="FIRMWARE",
+        name=firmware_name,
+        path=f"/{firmware_name}",
+        storage_path=ORIGINAL_RELPATH,
         offset=0,
         size=received,
+        depth=0,
+        details={},
         created_at=now,
         analysis_status="pending",
     )
