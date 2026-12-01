@@ -20,6 +20,7 @@ dependencies = [
   "lief>=0.16",
   "pyelftools>=0.31",
   "capstone>=5.0",
+  "yara-python>=4.5",
 ]
 
 [project.optional-dependencies]
@@ -34,3 +35,4 @@ include = ["app*"]
 
 [tool.setuptools.package-data]
 "app.discovery" = ["signatures.yaml"]
+"app.analysis" = ["yara_rules/*.yar"]

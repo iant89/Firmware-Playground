@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Card, DescriptionList, MessageStrip, type DescriptionListItem } from '@enterprise-ui/react';
-import { api, fetchContent, type Artifact, type ArtifactDetail } from '../lib/api';
+import { api, fetchContent, type Artifact, type ArtifactDetail, type ViewLocation } from '../lib/api';
 import { decodeText, extractionTone, hexDump, isTextual, modeString } from '../lib/artifacts';
 import { formatBytes, formatOffset, formatTime } from '../lib/format';
 import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
@@ -12,13 +12,15 @@ interface Props {
   projectId: string;
   artifactId: string;
   onNavigate: (artifactId: string) => void;
+  location?: ViewLocation | null;
+  locationNonce?: number;
 }
 
 /**
  * Metadata (spec section 25), provenance (section 11), relationships and a content preview for one artifact,
  * plus the Phase 3 views (viewer, hex, ELF, strings, entropy, metadata) in tabs.
  */
-export function ArtifactPanel({ projectId, artifactId, onNavigate }: Props) {
+export function ArtifactPanel({ projectId, artifactId, onNavigate, location, locationNonce }: Props) {
   const [detail, setDetail] = useState<ArtifactDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Analysis can fill in fields such as the architecture; reload quietly when a job settles.
@@ -62,6 +64,8 @@ export function ArtifactPanel({ projectId, artifactId, onNavigate }: Props) {
         projectId={projectId}
         artifact={artifact}
         onOpenArtifact={onNavigate}
+        location={location}
+        locationNonce={locationNonce}
         details={
           <div className="fp-stack">
             <Card title={artifact.name} subtitle={artifact.detection ?? artifact.file_type ?? artifact.kind}>

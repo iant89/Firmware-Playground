@@ -8,6 +8,8 @@ from app import __version__
 from app.api import analysis as analysis_api
 from app.api import code as code_api
 from app.api import discovery as discovery_api
+from app.api import graph as graph_api
+from app.api import intelligence as intelligence_api
 from app.api import routes, ws
 from app.config import Settings, get_settings
 from app.db.base import make_engine, make_sessionmaker
@@ -53,5 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(discovery_api.router)
     app.include_router(analysis_api.router)
     app.include_router(code_api.router)
+    app.include_router(intelligence_api.router)
+    app.include_router(graph_api.router)
     app.include_router(ws.router)
     return app

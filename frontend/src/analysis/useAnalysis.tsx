@@ -28,6 +28,7 @@ export function activeJobFor(jobs: Job[], artifactId: string, analyzer: string):
       (((j.tool === 'analyze-artifact' || j.tool === 'analyze-ghidra') &&
         j.artifact_id === artifactId &&
         ((j.params?.analyzers as string[] | undefined) ?? []).includes(analyzer)) ||
+        (j.tool === 'analyze-yara' && analyzer === 'yara' && (j.artifact_id === artifactId || j.params?.recursive === true)) ||
         (j.tool === 'analyze-firmware' && analyzer !== 'ghidra')),
   );
 }

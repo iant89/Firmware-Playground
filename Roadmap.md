@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence in review).
 
 ---
 
@@ -164,12 +164,31 @@ Not done in Phase 4, and why:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| YARA | Not started | |
-| Findings | Not started | |
-| Configuration analyzer | Not started | |
-| Web application analyzer | Not started | |
-| Artifact graph | Not started | |
-| Global search | Not started | |
+| YARA | Done | Section 22. `yara-python==4.5.4` as an analysis provider in the sandbox. 14 built-in firmware rules (`backend/app/analysis/yara_rules/firmware.yar`) plus custom rules imported through the YARA tab or `POST /api/yara/rules`, each checked by compiling it, with `include` refused. Runs automatically on the firmware image and on executables, scripts, configuration, keys, certificates and other binaries; on demand on any artifact, or recursively on a filesystem or the whole firmware. The active rule set is stored by its SHA-256, which is part of the cache key. Matches show offsets (opening the hex viewer) and matched strings, export as JSON, and become findings. Without YARA the analyzer reports itself unavailable, the UI says so, and the rest of the app works. |
+| Findings | Done | Section 42. A `findings` table rebuilt from each saved result (strings, YARA, configuration, web and ELF analyzers), with INFORMATION, NOTICE, WARNING and CRITICAL severities. Every finding references its artifact and carries a location (offset, line, address or endpoint) that opens the matching viewer. Project Findings tab with severity and source filters, search and paging; a Findings tab on each artifact. |
+| Configuration analyzer | Done | Section 20. `backend/app/analysis/configfiles.py` parses passwd, shadow, group, hosts, resolv.conf, inittab, init scripts, OpenWrt UCI, Broadcom NVRAM, U-Boot environments, BusyBox config and sshd_config, chosen by path or content. Inside raw images it finds NVRAM blocks and CRC-checked U-Boot environments. Findings include empty or weak passwords, extra UID 0 accounts, telnet without login, bind shells, serial shells, secrets in UCI and `init=/bin/sh` in bootargs. Config tab with the parsed records and line jumps. |
+| Web application analyzer | Done | Section 21. Finds web roots (`/www`, `/htdocs`, `/web`, `/var/www` and similar) and the server for each filesystem. Counts pages, JavaScript, CSS, images, templates and CGI binaries, reads lighttpd, uhttpd, Boa, nginx, GoAhead and Apache-style configs, and collects endpoints from forms, links, JavaScript calls, CGI files and strings in the server binary. Sensitive endpoints become findings. Web app tab on directories and filesystems. |
+| Artifact graph | Done | Section 24. `GET /api/projects/{id}/graph` returns an overview (containers, web roots, executables, libraries and files with findings, with folders collapsed) or one artifact with its container chain, children, relationships, YARA rules and its most connected functions with their calls. SVG view with zoom, pan, fit, relationship filters, search (local, then server), node selection, a relationship inspector, keyboard access, and navigation to artifacts, functions (code view) and rules. Libraries are now linked to the executables that need them (`DEPENDS_ON`). |
+| Global search | Done | Section 45. A `search_entries` table with `pg_trgm` indexes, rebuilt with each result: strings, URLs, IPs, symbols, functions, decompiled code, config values and web endpoints, plus artifact names, paths, findings and YARA rules queried directly. Results are grouped by kind and each opens the artifact in the right viewer at the right place. |
+
+Phase 5 checks:
+
+- Backend: 170 pytest tests pass, 1 skipped (18 new in `tests/test_intelligence.py`). Config parsers on good and hostile input (binary junk, huge lines, bad CRCs), the web analyzer, YARA rules and the `include` refusal, finding derivation, and API tests on a built test image with a U-Boot environment, a root filesystem and a web root: the automatic plan, findings and their filters, re-runs replacing old findings, manual web analysis, custom YARA rules and scans, search, the graph, and the whole flow with YARA turned off.
+- Frontend: 56 Vitest tests (8 new), typecheck and build.
+- End-to-end browser run against the real API: findings opening the config viewer at the right line, search hits opening the web app tab, graph overview and focus, Config & web, and YARA import and scan. No horizontal scroll at phone width.
+
+Open for Phase 5 (needs Ian locally):
+
+- `docker compose up --build`: check that the `yara-python` wheel installs in `python:3.13-slim`, and that the database user may run `CREATE EXTENSION pg_trgm` (the Compose user is the owner, so it should).
+- A real vendor image: the test image is synthetic, so look at how many findings, endpoints and graph nodes a real router image gives, and whether any rule is too noisy.
+- Search speed on a large image (100k+ strings): the indexes are in place but have only been tried on small data.
+
+Not done in Phase 5, and why:
+
+- **Triage of findings** (false positive, accepted, notes). Not started. Section 42 asks only for severities and the artifact link; triage fits with reporting (section 43).
+- **YARA rule editor and versioning.** Basic. Rules are imported as text, enabled or disabled, edited or deleted through the API; there is no in-app editor with highlighting or history.
+- **Function nodes in the overview graph.** Functions appear when an executable is focused, limited to the 40 most connected, so large binaries stay readable. Full call graphs belong with the control-flow graph view (Phase 4 note).
+- **Web endpoints from compiled handlers.** Endpoints in server binaries are found from strings, not from the handler table, so some routes may be missed or unlabelled.
 
 ## Phase 6: Comparison
 
@@ -211,4 +230,4 @@ Not done in Phase 4, and why:
 - **`artifacts.path` changed meaning in Phase 2.** It is now the virtual path (`/router.bin`, `/usr/sbin/httpd`), as spec section 25 describes. The on-disk location moved to `storage_path`; the migration converts existing rows.
 - **SquashFS through PySquashfsImage (LGPL, pure Python).** Chosen over calling `unsquashfs` so the common case needs no external tool. It runs in the sandboxed extractor process like every other extractor.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
-- **YARA, QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.
+- **QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. YARA (`yara-python`) is in the API image since Phase 5 and stays optional at runtime. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.

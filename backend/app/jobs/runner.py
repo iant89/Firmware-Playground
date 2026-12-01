@@ -45,6 +45,7 @@ DISCOVERY_TOOL = "discover-firmware"
 ANALYZE_FIRMWARE_TOOL = "analyze-firmware"
 ANALYZE_ARTIFACT_TOOL = "analyze-artifact"
 GHIDRA_TOOL = "analyze-ghidra"
+YARA_TOOL = "analyze-yara"
 PROGRESS_INTERVAL_S = 0.25
 MAX_LOG_LINES = 400
 

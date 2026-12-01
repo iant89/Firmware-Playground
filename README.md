@@ -2,7 +2,7 @@
 
 A firmware reverse-engineering and analysis workbench. You import a firmware image into a project, and the workbench turns it into structured, navigable artifacts.
 
-Status: Phase 3 (binary analysis). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
+Status: Phase 5 (intelligence). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
 
 ## Layout
 
@@ -206,6 +206,15 @@ npm run build
 | `GET /api/projects/{id}/artifacts/{aid}/boundaries` | Layout regions, child artifacts and ELF sections, for the hex viewer |
 | `GET`, `POST /api/projects/{id}/artifacts/{aid}/annotations` | Hex viewer bookmarks and annotations |
 | `PATCH`, `DELETE /api/projects/{id}/annotations/{nid}` | Edit or remove one |
+| `GET /api/projects/{id}/findings` | Findings across the project, most severe first. Filters: `severity` (repeatable), `source` (repeatable), `artifact_id`, `q`, `offset`, `limit`. Includes counts by severity and source |
+| `GET /api/projects/{id}/findings/{fid}` | One finding with its location |
+| `GET /api/yara` | Whether YARA is installed, its version, and the built-in and custom rules |
+| `POST /api/yara/rules` | Import a custom rule file (`{"name": "...", "source": "rule ..."}`). Checked by compiling it; `include` is refused |
+| `PATCH`, `DELETE /api/yara/rules/{rid}` | Enable, disable, rename, edit or remove a custom rule file |
+| `POST /api/projects/{id}/artifacts/{aid}/yara` | Scan one artifact, or everything inside it (`{"recursive": true, "force": false}`) |
+| `GET /api/projects/{id}/yara/matches?download=true` | All YARA matches in the project, as JSON |
+| `GET /api/projects/{id}/search?q=&kind=&limit=` | Global search over artifacts, paths, strings, URLs, IPs, symbols, functions, decompiled code, config values, web endpoints, findings and YARA rules, grouped by kind |
+| `GET /api/projects/{id}/graph?focus=&limit=` | Artifact graph: an overview, or one artifact with its neighbours, relationships, YARA rules and functions |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -262,10 +271,26 @@ Ghidra runs `analyzeHeadless` in its own job lane (`analyze-ghidra`), one run at
 
 The Code tab (ELF, raw binaries and firmware) has a function browser, a disassembly listing with clickable addresses, call and jump targets and data references, back and forward history, go to address, a Decompiled tab, cross references to and from any address, and a symbol browser. File offsets open the hex viewer.
 
+## Intelligence
+
+Phase 5 turns analysis results into findings, search entries and a graph (spec sections 20, 21, 22, 24, 42 and 45).
+
+| Analyzer | Runs on | Produces |
+| --- | --- | --- |
+| `yara` | The firmware image and its executables, scripts, configuration, keys, certificates and other binaries (automatically), or any artifact on demand | Matches of the built-in rules (`backend/app/analysis/yara_rules/firmware.yar`: private keys, password hashes, credentials, telnet and bind shells, serial consoles, debug tools, weak TLS, cloud keys, remote management, certificates, UPX) and enabled custom rules, with matched strings and offsets |
+| `config-analyzer` | Known config paths (passwd, shadow, group, hosts, resolv.conf, inittab, init scripts, UCI, sshd_config, BusyBox config) automatically; NVRAM and U-Boot environments found inside raw images | Parsed records and values, with findings such as empty passwords, extra UID 0 accounts, telnet without login, serial shells, secrets in UCI and U-Boot `init=/bin/sh` |
+| `web-analyzer` | Each web root and its server (directories and filesystems) | Pages, scripts, CGI programs, endpoints from forms, links, JavaScript calls and server binaries, and the server's configuration |
+
+YARA is optional. Without `yara-python`, the YARA analyzer reports itself as unavailable and everything else works. The active rule set (built-in plus enabled custom rules) is stored by its SHA-256 under `data/yara/rulesets/`, and that hash is part of the cache key, so changing the rules re-scans files and unchanged rules reuse results.
+
+Every finding has a severity (information, notice, warning or critical), a source analyzer and the artifact it belongs to, with a location (offset, line, address or endpoint) that opens the right viewer. Findings and search entries are rebuilt whenever an analyzer saves a result, so re-running an analyzer replaces its old findings.
+
+The project workspace has Findings, Search, Graph, Config & web and YARA tabs. The graph zooms, pans and filters by relationship, finds nodes, shows each node's relationships, and opens artifacts, functions and rules.
+
 ## Storage
 
 - The uploaded firmware is written to `data/projects/<id>/firmware/original.bin` and made read-only. The system never modifies it.
 - Extracted and carved artifacts are stored read-only in `data/projects/<id>/artifacts/<sha256 prefix>/<sha256>`. Identical content is stored once. Re-running discovery replaces them.
-- Analysis results are stored once per cache key as gzip-compressed JSON in `data/cache/analysis/`, read-only. Result rows, bookmarks and annotations are in PostgreSQL.
+- Analysis results are stored once per cache key as gzip-compressed JSON in `data/cache/analysis/`, read-only. Result rows, findings, search entries, custom YARA rules, bookmarks and annotations are in PostgreSQL. Global search uses `pg_trgm` indexes; the migration creates the extension.
 - Metadata (projects, artifacts, relationships, extractions, signature hits, jobs) is stored in PostgreSQL. Large binaries stay on disk, as the spec requires.
 - Jobs are not retried or cancelled yet. A job that was running during a restart is marked failed.

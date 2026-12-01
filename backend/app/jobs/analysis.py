@@ -20,19 +20,20 @@ import asyncio
 import json
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.analysis import registry
+from app.analysis import derive, registry, yara_store
 from app.analysis.cache import AnalysisCache
 from app.analysis.code import ARCHES, DETECTED
+from app.analysis.configfiles import format_for_path
 from app.analysis.sandbox import AnalysisLimits, Task, TaskOutcome, run_tasks
 from app.config import Settings
-from app.db.models import AnalysisResultRow, ArtifactRow, JobRow
+from app.db.models import AnalysisResultRow, ArtifactRow, FindingRow, JobRow, SearchEntryRow, YaraRuleRow
 from app.ids import new_id, now_ms
 from app.jobs.discovery import clean
 from app.jobs.runner import (
@@ -40,11 +41,13 @@ from app.jobs.runner import (
     ANALYZE_FIRMWARE_TOOL,
     DISCOVERY_TOOL,
     GHIDRA_TOOL,
+    YARA_TOOL,
     JobContext,
     JobFailed,
     JobRunner,
 )
 from app.tools import ghidra as ghidra_tool
+from app.jobs.intelligence import Tree, WebApp, config_targets, find_webapps, link_dependencies, webapp_for
 from app.tools.ghidra import Ghidra, GhidraError, GhidraLimits
 
 ARCH_SOURCES = ("elf-analyzer", "binary-metadata")
@@ -59,6 +62,9 @@ class WorkItem:
     config: dict[str, Any]
     file_type: str | None = None
     architecture: str | None = None
+    # Manifest analyzers (web application) read a file the service writes instead of the artifact's bytes.
+    input_path: Path | None = None
+    resources: dict[str, Any] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -80,6 +86,7 @@ class AnalysisService:
         runner.handlers[ANALYZE_FIRMWARE_TOOL] = self.run_plan
         runner.handlers[ANALYZE_ARTIFACT_TOOL] = self.run_manual
         runner.handlers[GHIDRA_TOOL] = self.run_manual
+        runner.handlers[YARA_TOOL] = self.run_yara
         if settings.auto_analysis:
             runner.after_complete.setdefault(DISCOVERY_TOOL, []).append(self.queue_after_discovery)
 
@@ -125,6 +132,7 @@ class AnalysisService:
                     .order_by(ArtifactRow.depth, ArtifactRow.created_at, ArtifactRow.id)
                 )
             ).all()
+            tree = await Tree.load(session, context.project_id)
         items: list[WorkItem] = []
         skipped = 0
         for row in rows:
@@ -136,10 +144,29 @@ class AnalysisService:
                     skipped += 1
                     continue
                 items.append(WorkItem(row.id, row.sha256 or "", row.storage_path or "", analyzer, analyzer.clean_config(None), row.file_type, row.architecture))
+        # Configuration analyzer (spec section 20): known files by path, and a scan of the image for U-Boot and NVRAM blocks.
+        config_analyzer = registry.ANALYZERS["config-analyzer"]
+        if root.storage_path and root.sha256:
+            items.append(WorkItem(root.id, root.sha256, root.storage_path, config_analyzer, {"format": "scan"}, root.file_type, root.architecture))
+        for node, fmt in config_targets(tree):
+            if len(items) >= limit + 1:
+                skipped += 1
+                continue
+            items.append(WorkItem(node.id, node.sha256 or "", node.storage_path or "", config_analyzer, {"format": fmt}, node.file_type))
+        items = await self._prepare(items)
         context.log(f"Analysis plan: {len(items)} analyzer runs over {len({i.artifact_id for i in items})} artifacts")
         if skipped:
             context.log(f"Plan capped at {limit} runs; {skipped} more were skipped (FP_ANALYSIS_AUTO_MAX_ARTIFACTS)")
+        if not registry.ANALYZERS["yara"].available():
+            context.log("YARA is not installed; YARA rules were not run (pip install yara-python)")
         stats = await self.execute(context, items)
+        # Web applications (spec section 21): one analysis per filesystem with a web root or a web server.
+        webapps = find_webapps(tree)
+        if webapps:
+            context.log(f"Web applications: {', '.join(a.anchor.path for a in webapps[:5])}")
+            web_stats = await self.execute_webapps(context, webapps)
+            for key in ("complete", "cached", "ran", "failed"):
+                stats[key] += web_stats[key]
         queued = await self._queue_ghidra(context, rows)
         extra = f" {skipped} skipped by the plan limit." if skipped else ""
         if queued:
@@ -170,10 +197,27 @@ class AnalysisService:
         return queued
 
     async def run_manual(self, context: JobContext, artifact: ArtifactRow) -> str:
-        if not artifact.storage_path or not artifact.sha256:
-            raise JobFailed(f"{artifact.kind} artifacts have no content to analyze")
         requested = context.params.get("analyzers") or []
         configs = context.params.get("config") or {}
+        force = bool(context.params.get("force"))
+        manifest = [n for n in requested if registry.get(n).input == "manifest"]
+        if manifest:
+            if len(requested) != len(manifest):
+                raise JobFailed("the web application analyzer runs on its own")
+            if not registry.get(manifest[0]).can_process(artifact.file_type or ("DIRECTORY" if artifact.kind == "directory" else None), False):
+                raise JobFailed("the web application analyzer runs on a directory or a filesystem")
+            async with self.runner.sessions() as session:
+                tree = await Tree.load(session, context.project_id)
+            node = tree.nodes.get(artifact.id)
+            app = webapp_for(tree, node) if node else None
+            if app is None:
+                raise JobFailed("no web content or web server was found here")
+            stats = await self.execute_webapps(context, [app], force=force)
+            if stats["failed"]:
+                raise JobFailed("; ".join(stats["errors"][:3]) or "analysis failed")
+            return f"Web application: {len(app.files)} files analyzed ({stats['cached']} from cache)"
+        if not artifact.storage_path or not artifact.sha256:
+            raise JobFailed(f"{artifact.kind} artifacts have no content to analyze")
         items = []
         for name in requested:
             analyzer = registry.get(name)
@@ -181,15 +225,81 @@ class AnalysisService:
                 raise JobFailed(f"{analyzer.title} does not support {artifact.file_type or 'this'} artifacts")
             if analyzer.runner == "ghidra" and context.tool != GHIDRA_TOOL:
                 raise JobFailed("Ghidra runs in its own job; start it on its own")
-            items.append(
-                WorkItem(artifact.id, artifact.sha256, artifact.storage_path, analyzer, analyzer.clean_config(configs.get(name)), artifact.file_type, artifact.architecture)
-            )
-        force = bool(context.params.get("force"))
+            if not analyzer.available():
+                raise JobFailed(f"{analyzer.title} is not available: {', '.join(analyzer.missing())} missing")
+            config = analyzer.clean_config(configs.get(name))
+            if name == "config-analyzer" and config.get("format") == "auto":
+                # The path decides when it is a known file (/etc/shadow), the content otherwise.
+                config["format"] = format_for_path(artifact.path, artifact.name) or "auto"
+            items.append(WorkItem(artifact.id, artifact.sha256, artifact.storage_path, analyzer, config, artifact.file_type, artifact.architecture))
+        items = await self._prepare(items)
         stats = await self.execute(context, items, force=force)
         if stats["failed"] and not stats["complete"]:
             raise JobFailed("; ".join(stats["errors"][:3]) or "analysis failed")
         names = ", ".join(i.analyzer.title for i in items)
         return f"{names}: {stats['complete']} complete ({stats['cached']} from cache), {stats['failed']} failed"
+
+    async def run_yara(self, context: JobContext, artifact: ArtifactRow) -> str:
+        """YARA over one artifact, or over it and everything extracted from it (a filesystem, the whole firmware)."""
+        analyzer = registry.ANALYZERS["yara"]
+        if not analyzer.available():
+            raise JobFailed("YARA is not installed (pip install yara-python)")
+        config = analyzer.clean_config((context.params.get("config") or {}).get("yara"))
+        targets = []
+        if artifact.storage_path and artifact.sha256:
+            targets.append((artifact.id, artifact.sha256, artifact.storage_path, artifact.file_type))
+        if context.params.get("recursive"):
+            async with self.runner.sessions() as session:
+                tree = await Tree.load(session, context.project_id)
+            node = tree.nodes.get(artifact.id)
+            for n in tree.descendants(node) if node else []:
+                if n.storage_path and n.sha256 and n.kind != "directory":
+                    targets.append((n.id, n.sha256, n.storage_path, n.file_type))
+        if not targets:
+            raise JobFailed("nothing here has content to scan")
+        items = await self._prepare([WorkItem(t[0], t[1], t[2], analyzer, dict(config), t[3]) for t in targets])
+        context.log(f"YARA: {len(items)} artifacts, rule set {items[0].config['ruleset'][:12]}")
+        stats = await self.execute(context, items, force=bool(context.params.get("force")))
+        if stats["failed"] and not stats["complete"]:
+            raise JobFailed("; ".join(stats["errors"][:3]) or "YARA failed")
+        async with self.runner.sessions() as session:
+            matched = await session.scalar(
+                select(func.count()).select_from(FindingRow).where(FindingRow.artifact_id.in_([t[0] for t in targets]), FindingRow.source == "yara")
+            )
+        return f"YARA scanned {len(items)} artifacts ({stats['cached']} from cache): {matched or 0} matches, {stats['failed']} failed"
+
+    async def active_ruleset(self) -> tuple[str, Path]:
+        """Built-in rules plus every enabled custom rule file, written once and named by its hash."""
+        async with self.runner.sessions() as session:
+            custom = (await session.execute(select(YaraRuleRow.name, YaraRuleRow.source).where(YaraRuleRow.enabled.is_(True)))).all()
+        sources = yara_store.builtin_sources()
+        for name, source in custom:
+            sources[yara_store.namespace(name)] = source
+        return await asyncio.to_thread(yara_store.write_ruleset, self.settings.data_dir, sources)
+
+    async def _prepare(self, items: list[WorkItem]) -> list[WorkItem]:
+        """Resolves analyzer resources: YARA items get the active rule set (its hash joins the cache key)."""
+        if any("yara-rules" in i.analyzer.resources for i in items):
+            digest, path = await self.active_ruleset()
+            for item in items:
+                if "yara-rules" in item.analyzer.resources:
+                    item.config = {**item.config, "ruleset": digest}
+                    item.resources = {"rules_file": str(path)}
+        return items
+
+    async def execute_webapps(self, context: JobContext, apps: list[WebApp], *, force: bool = False) -> dict[str, Any]:
+        analyzer = registry.ANALYZERS["web-analyzer"]
+        work = Path(tempfile.mkdtemp(prefix="webapp-", dir=self.runner.files.project_dir(context.project_id)))
+        try:
+            items = []
+            for i, app in enumerate(apps):
+                if app.truncated:
+                    context.log(f"{app.anchor.path}: more than {len(app.files)} files; the rest were not analyzed")
+                manifest = await asyncio.to_thread(app.write_manifest, work / f"manifest-{i}.json", lambda p: self.runner.files.resolve(context.project_id, p))
+                items.append(WorkItem(app.anchor.id, app.digest(), "", analyzer, {}, app.anchor.file_type, input_path=manifest))
+            return await self.execute(context, items, force=force)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, work, True)
 
     # --- Execution --------------------------------------------------------------------
 
@@ -230,10 +340,10 @@ class AnalysisService:
             tasks = []
             for key, item in to_run.items():
                 try:
-                    path = files.resolve(context.project_id, item.storage_path)
+                    path = item.input_path or files.resolve(context.project_id, item.storage_path)
                 except ValueError:
                     continue
-                tasks.append(Task(key, item.analyzer.name, path, item.config))
+                tasks.append(Task(key, item.analyzer.name, path, item.config, item.resources))
 
             def on_done(outcome: TaskOutcome) -> None:
                 nonlocal done
@@ -378,7 +488,47 @@ class AnalysisService:
                     )
                 session.add_all(AnalysisResultRow(**r) for r in chunk)
             await self._apply_architecture(session, rows)
+            await self._derive(session, project_id, rows)
             await session.commit()
+
+    async def _derive(self, session: AsyncSession, project_id: str, rows: list[dict[str, Any]]) -> None:
+        """Findings (spec 42), search entries (45) and DEPENDS_ON edges (24) for the results just saved.
+        Old ones for the same artifact and analyzer are replaced, so they always match the stored result."""
+        rows = [r for r in rows if r["analyzer"] in derive.DERIVED]
+        if not rows:
+            return
+        now = now_ms()
+        deps: dict[str, list[str]] = {}
+        findings: list[dict[str, Any]] = []
+        entries: list[dict[str, Any]] = []
+        by_analyzer: dict[str, list[str]] = {}
+        for r in rows:
+            by_analyzer.setdefault(r["analyzer"], []).append(r["artifact_id"])
+        for analyzer, ids in by_analyzer.items():
+            for start in range(0, len(ids), 1000):
+                chunk = ids[start : start + 1000]
+                await session.execute(delete(FindingRow).where(FindingRow.source == analyzer, FindingRow.artifact_id.in_(chunk)))
+                await session.execute(delete(SearchEntryRow).where(SearchEntryRow.source == analyzer, SearchEntryRow.artifact_id.in_(chunk)))
+        for r in rows:
+            if r["status"] != "complete":
+                continue
+            result = await asyncio.to_thread(self.cache.get, r["cache_key"])
+            if not result:
+                continue
+            base = {"project_id": project_id, "artifact_id": r["artifact_id"], "source": r["analyzer"]}
+            for f in derive.findings_for(r["analyzer"], result):
+                findings.append(clean({**base, **f, "result_id": r["id"], "created_at": now}))
+            for e in derive.entries_for(r["analyzer"], result):
+                entries.append(clean({**base, **e}))
+            if r["analyzer"] == "elf-analyzer":
+                deps[r["artifact_id"]] = [str(d) for d in (result.get("dependencies") or [])][:256]
+        for start in range(0, len(findings), 1000):
+            await session.execute(insert(FindingRow), findings[start : start + 1000])
+        for start in range(0, len(entries), 2000):
+            await session.execute(insert(SearchEntryRow), entries[start : start + 2000])
+        if deps:
+            tree = await Tree.load(session, project_id)
+            await link_dependencies(session, project_id, tree, deps)
 
     async def _apply_architecture(self, session: AsyncSession, rows: list[dict[str, Any]]) -> None:
         """Fills artifact.architecture from ELF headers (always) or metadata detection (when empty)."""

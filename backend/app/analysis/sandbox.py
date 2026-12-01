@@ -41,6 +41,8 @@ class Task:
     analyzer: str
     input: Path
     config: dict[str, Any]
+    # Extra keyword arguments that are not part of the configuration (paths on this host, such as the YARA rule file).
+    resources: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,7 +113,7 @@ def run_tasks(
                 "file_bytes": limits.max_output_file_bytes,
                 "open_files": 64,
             },
-            "tasks": [{"id": t.id, "analyzer": t.analyzer, "input": str(t.input), "config": t.config, "output": str(outputs[t.id])} for t in pending],
+            "tasks": [{"id": t.id, "analyzer": t.analyzer, "input": str(t.input), "config": t.config, "resources": t.resources, "output": str(outputs[t.id])} for t in pending],
         }
         request_path = work_dir / f"request-{round_no}.json"
         request_path.write_text(json.dumps(request))
