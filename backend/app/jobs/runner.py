@@ -6,7 +6,9 @@ thread so the event loop stays responsive. Progress and log lines are published
 to the WebSocket hub.
 
 Each job's `tool` picks a handler. Phase 1 has `hash-firmware`; Phase 2 adds
-`discover-firmware`, which is queued automatically after hashing.
+`discover-firmware`, which is queued automatically after hashing. Phase 3 adds
+`analyze-firmware` (the automatic plan, queued after discovery) and
+`analyze-artifact` (analyzers a user runs on one artifact).
 
 Not yet implemented (later phases): retries, priorities, cancellation, timeouts,
 resource limits per job, and job dependencies. Extraction subprocesses do have
@@ -37,6 +39,8 @@ log = logging.getLogger(__name__)
 
 HASH_TOOL = "hash-firmware"
 DISCOVERY_TOOL = "discover-firmware"
+ANALYZE_FIRMWARE_TOOL = "analyze-firmware"
+ANALYZE_ARTIFACT_TOOL = "analyze-artifact"
 PROGRESS_INTERVAL_S = 0.25
 MAX_LOG_LINES = 400
 
@@ -87,6 +91,8 @@ class JobRunner:
         self._tasks: list[asyncio.Task[None]] = []
         self.handlers: dict[str, Handler] = {HASH_TOOL: self._hash}
         self.after_hash: Callable[[str, str], Awaitable[None]] | None = None
+        # Called with (project_id, artifact_id) after a job of the given tool completes successfully.
+        self.after_complete: dict[str, list[Callable[[str, str], Awaitable[None]]]] = {}
 
     @property
     def sessions(self) -> async_sessionmaker[AsyncSession]:
@@ -186,6 +192,11 @@ class JobRunner:
         await self._finish(job_id, ok=True, error=None, output=output, logs=context.logs)
         if context.tool == HASH_TOOL and self.after_hash is not None:
             await self.after_hash(context.project_id, artifact.id)
+        for callback in self.after_complete.get(context.tool, []):
+            try:
+                await callback(context.project_id, artifact.id)
+            except Exception:
+                log.exception("after-complete hook for %s failed", context.tool)
 
     # --- Handlers ---------------------------------------------------------------------
 

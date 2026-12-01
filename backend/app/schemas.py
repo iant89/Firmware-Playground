@@ -155,3 +155,155 @@ class JobOut(BaseModel):
 class UploadOut(BaseModel):
     artifact: ArtifactOut
     job: JobOut
+
+
+# --- Phase 3: binary analysis ------------------------------------------------------------
+
+
+class AnalyzerConfigFieldOut(BaseModel):
+    name: str
+    kind: str
+    default: Any
+    minimum: int | None
+    maximum: int | None
+    choices: list[str]
+    description: str
+
+
+class AnalyzerOut(BaseModel):
+    name: str
+    title: str
+    version: str
+    description: str
+    supports: list[str] | None
+    produces: list[str]
+    tool_version: str
+    available: bool
+    automatic: str
+    config: list[AnalyzerConfigFieldOut]
+
+
+class AnalysisResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    artifact_id: str
+    job_id: str | None
+    analyzer: str
+    analyzer_version: str
+    tool: str
+    tool_version: str
+    config: dict[str, Any]
+    input_sha256: str
+    cache_key: str
+    status: str
+    error: str | None
+    exit_code: int | None
+    output_hash: str | None
+    cached: bool
+    started_at: int
+    ended_at: int
+    summary: dict[str, Any]
+    stale: bool = False
+
+
+class ArtifactAnalysisOut(BaseModel):
+    applicable: list[AnalyzerOut]
+    results: list[AnalysisResultOut]
+
+
+class AnalysisDetailOut(BaseModel):
+    result: AnalysisResultOut
+    data: dict[str, Any] | None
+
+
+class AnalysisRequest(BaseModel):
+    analyzers: list[str] = Field(min_length=1, max_length=10)
+    config: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    force: bool = False
+
+
+class StringOut(BaseModel):
+    offset: int
+    encoding: str
+    length: int
+    size: int
+    value: str
+    categories: list[str] = Field(default_factory=list)
+    section: str | None = None
+
+
+class StringsPageOut(BaseModel):
+    total: int
+    stored: int
+    truncated: bool
+    matched: int
+    offset: int
+    items: list[StringOut]
+    counts: dict[str, int]
+    encodings: dict[str, int]
+    category_labels: dict[str, str]
+    min_length: int
+
+
+class FindingOut(BaseModel):
+    category: str
+    title: str
+    severity: str
+    value: str
+    offset: int
+    count: int
+
+
+class SearchOut(BaseModel):
+    pattern_hex: str
+    matches: list[int]
+    truncated: bool
+    next_start: int | None
+
+
+class BoundaryOut(BaseModel):
+    offset: int
+    size: int
+    label: str
+    kind: str
+    source: str
+    artifact_id: str | None = None
+
+
+class AnnotationIn(BaseModel):
+    kind: str = Field(default="bookmark", pattern="^(bookmark|annotation)$")
+    offset: int = Field(ge=0)
+    length: int = Field(default=1, ge=1, le=1 << 40)
+    label: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=10000)
+    color: str | None = Field(default=None, pattern="^(neutral|information|success|warning|error)$")
+
+
+class AnnotationPatch(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=200)
+    note: str | None = Field(default=None, max_length=10000)
+    color: str | None = Field(default=None, pattern="^(neutral|information|success|warning|error)$")
+    length: int | None = Field(default=None, ge=1, le=1 << 40)
+
+
+class AnnotationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    artifact_id: str
+    kind: str
+    offset: int
+    length: int
+    label: str
+    note: str
+    color: str | None
+    created_at: int
+    updated_at: int
+
+
+class ProjectAnalysisRow(BaseModel):
+    artifact: ArtifactRef
+    file_type: str | None
+    size: int | None
+    result: AnalysisResultOut
