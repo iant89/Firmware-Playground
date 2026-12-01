@@ -642,3 +642,226 @@ body {
     max-height: 70vh;
   }
 }
+
+/* --- Phase 5: findings, search, graph ---------------------------------------------------- */
+
+.fp-finding {
+  display: grid;
+  gap: 2px;
+}
+
+.fp-finding-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.fp-finding-list li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fp-search-hits {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.fp-search-hits li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fp-search-hit {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.fp-graph-toolbar {
+  align-items: center;
+}
+
+.fp-graph-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--eui-color-border-subtle);
+  border-radius: 6px;
+}
+
+.fp-graph-filters legend {
+  padding: 0 4px;
+  color: var(--eui-color-text-secondary);
+}
+
+.fp-edge-key::before {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--edge-color, var(--eui-color-border-strong));
+}
+
+.fp-graph-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .fp-graph-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fp-graph {
+  width: 100%;
+  height: min(70vh, 640px);
+  min-height: 360px;
+  border: 1px solid var(--eui-color-border);
+  border-radius: 6px;
+  background: var(--eui-color-surface-sunken, var(--eui-color-surface));
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.fp-graph:active {
+  cursor: grabbing;
+}
+
+.fp-graph-inspector {
+  min-width: 0;
+}
+
+.fp-inspector-heading {
+  margin: 0;
+  font-size: 0.95em;
+}
+
+.fp-relationships {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 360px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.fp-graph-edge {
+  fill: none;
+  stroke: var(--edge-color, var(--eui-color-border-strong));
+  stroke-width: 1.4;
+  opacity: 0.75;
+}
+
+.fp-graph-edge-active {
+  stroke-width: 2.6;
+  opacity: 1;
+}
+
+.fp-graph-arrow {
+  fill: var(--eui-color-border-strong);
+}
+
+.fp-edge-contains {
+  --edge-color: var(--eui-color-border-strong);
+}
+.fp-edge-derived_from {
+  --edge-color: var(--eui-color-neutral);
+}
+.fp-edge-references {
+  --edge-color: var(--eui-color-info);
+}
+.fp-edge-depends_on {
+  --edge-color: var(--eui-color-primary);
+}
+.fp-edge-matches {
+  --edge-color: var(--eui-color-error);
+}
+.fp-edge-contains_function {
+  --edge-color: var(--eui-color-success);
+}
+.fp-edge-calls {
+  --edge-color: var(--eui-color-warning);
+}
+
+.fp-graph-edge.fp-edge-depends_on,
+.fp-graph-edge.fp-edge-references,
+.fp-graph-edge.fp-edge-matches {
+  stroke-dasharray: 5 4;
+}
+
+.fp-graph-node {
+  cursor: pointer;
+}
+
+.fp-graph-node rect {
+  fill: var(--eui-color-surface);
+  stroke: var(--eui-color-border-strong);
+  stroke-width: 1.2;
+}
+
+.fp-graph-node:focus {
+  outline: none;
+}
+
+.fp-graph-node:focus-visible rect {
+  stroke: var(--eui-color-focus);
+  stroke-width: 3;
+}
+
+.fp-node-function rect {
+  fill: var(--eui-color-success-subtle);
+}
+
+.fp-node-rule rect {
+  fill: var(--eui-color-error-subtle);
+}
+
+.fp-node-sev-critical rect {
+  stroke: var(--eui-color-error);
+  stroke-width: 2.4;
+}
+
+.fp-node-sev-warning rect {
+  stroke: var(--eui-color-warning);
+  stroke-width: 2.2;
+}
+
+.fp-node-focus rect {
+  fill: var(--eui-color-primary-subtle, var(--eui-color-info-subtle));
+}
+
+.fp-node-selected rect {
+  stroke: var(--eui-color-primary);
+  stroke-width: 3;
+}
+
+.fp-node-match rect {
+  fill: var(--eui-color-warning-subtle);
+}
+
+.fp-node-label {
+  fill: var(--eui-color-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fp-node-sub {
+  fill: var(--eui-color-text-secondary);
+  font-size: 10px;
+}

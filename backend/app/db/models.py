@@ -173,3 +173,75 @@ class AnnotationRow(Base):
     color: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class FindingRow(Base):
+    """A finding (spec section 42) produced by an analyzer from one artifact. Regenerated whenever that analyzer's
+    result for the artifact is saved, so findings always match the stored result."""
+
+    __tablename__ = "findings"
+    __table_args__ = (
+        Index("ix_findings_project_severity", "project_id", "severity"),
+        Index("ix_findings_artifact_source", "artifact_id", "source"),
+        Index("ix_findings_title_trgm", "title", postgresql_using="gin", postgresql_ops={"title": "gin_trgm_ops"}),
+        Index("ix_findings_value_trgm", "value", postgresql_using="gin", postgresql_ops={"value": "gin_trgm_ops"}),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"))
+    # The analyzer that produced it (strings, yara, config-analyzer, web-analyzer, elf-analyzer).
+    source: Mapped[str] = mapped_column(String(64))
+    # INFORMATION | NOTICE | WARNING | CRITICAL
+    severity: Mapped[str] = mapped_column(String(16))
+    # Stable machine name: "string:password", "yara:Telnet_Service", "config:empty-password"...
+    category: Mapped[str] = mapped_column(String(128))
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # The evidence in one line: the string, the account name, the rule name, the endpoint.
+    value: Mapped[str] = mapped_column(Text, default="", server_default="")
+    offset: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    length: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Where in the artifact's views it shows: {"view": "hex"|"strings"|"config"|"web"|"yara"|"code", ...}
+    location: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    result_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class SearchEntryRow(Base):
+    """One searchable item pulled out of an analysis result (spec section 45): a string, URL, IP address, symbol,
+    function, piece of decompiled code or configuration entry. Rebuilt with the result, like findings."""
+
+    __tablename__ = "search_entries"
+    __table_args__ = (
+        Index("ix_search_entries_artifact_source", "artifact_id", "source"),
+        Index("ix_search_entries_project_kind", "project_id", "kind"),
+        Index("ix_search_entries_text_trgm", "text", postgresql_using="gin", postgresql_ops={"text": "gin_trgm_ops"}),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(64))
+    # string | url | ip | symbol | function | decompiled | config | endpoint
+    kind: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    # Short label shown with the hit: section, function name, config file format...
+    context: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    location: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+
+
+class YaraRuleRow(Base):
+    """A custom YARA rule file imported by the user (spec section 22). Built-in rules ship with the code."""
+
+    __tablename__ = "yara_rules"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    source: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    rule_names: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[int] = mapped_column(BigInteger)

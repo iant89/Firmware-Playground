@@ -41,6 +41,14 @@ interface Props {
   artifactId: string;
   /** Opens the hex viewer at a file offset. */
   onJumpHex: (offset: number, length?: number) => void;
+  /** Open at this address (from search, findings or the graph) instead of main. */
+  initial?: CodeJump | null;
+}
+
+export interface CodeJump {
+  address: string;
+  view: 'listing' | 'decompiled';
+  nonce: number;
 }
 
 interface Place {
@@ -56,7 +64,7 @@ const FUNCTION_PAGE = 2000;
  * addresses and navigable cross-references, Ghidra's decompiled code, symbols and references.
  * Capstone results are always there for ELF files; Ghidra results are used when Ghidra is installed and has run.
  */
-export function CodeView({ projectId, artifactId, onJumpHex }: Props) {
+export function CodeView({ projectId, artifactId, onJumpHex, initial }: Props) {
   const { version } = useAnalysisContext();
   const capstone = useAnalysis<Record<string, unknown>>(projectId, artifactId, 'disassembly');
   const ghidra = useAnalysis<Record<string, unknown>>(projectId, artifactId, 'ghidra');
@@ -136,7 +144,15 @@ export function CodeView({ projectId, artifactId, onJumpHex }: Props) {
         <MessageStrip tone="warning">Analysis stopped at a limit ({overview.truncated.join(', ')}). Some functions or references may be missing.</MessageStrip>
       )}
       {ghidraSource && <GhidraPanel source={ghidraSource} state={ghidra} compact />}
-      <CodeWorkspace key={`${artifactId}-${source}`} projectId={projectId} artifactId={artifactId} source={source} overview={overview} onJumpHex={onJumpHex} />
+      <CodeWorkspace
+        key={`${artifactId}-${source}`}
+        projectId={projectId}
+        artifactId={artifactId}
+        source={source}
+        overview={overview}
+        onJumpHex={onJumpHex}
+        initial={initial}
+      />
     </div>
   );
 }
@@ -235,12 +251,14 @@ function CodeWorkspace({
   source,
   overview,
   onJumpHex,
+  initial,
 }: {
   projectId: string;
   artifactId: string;
   source: CodeSourceName;
   overview: CodeOverview;
   onJumpHex: Props['onJumpHex'];
+  initial?: CodeJump | null;
 }) {
   const [history, setHistory] = useState<Place[]>([]);
   const [position, setPosition] = useState(-1);
@@ -259,8 +277,16 @@ function CodeWorkspace({
     [position],
   );
 
+  // A requested address wins over the default start.
+  useEffect(() => {
+    if (initial) go(initial.address, initial.view === 'decompiled' && source === 'ghidra' ? 'decompiled' : 'listing');
+    // Only a new request should navigate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial?.nonce]);
+
   // Start at main, the entry point, or the first function.
   useEffect(() => {
+    if (initial) return;
     let live = true;
     codeApi
       .functions(projectId, artifactId, { source, q: 'main', limit: 50 })

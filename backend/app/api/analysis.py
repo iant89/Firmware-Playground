@@ -51,6 +51,8 @@ HEAVY_KEYS = {
     # Code results are browsed through /code/* (app/api/code.py).
     "disassembly": ("functions", "symbols", "imports", "labels", "xrefs", "strings"),
     "ghidra": ("functions", "symbols", "imports", "labels", "xrefs", "strings", "decompiled"),
+    # Search reads the configuration values from the index; the viewer only needs the records.
+    "config-analyzer": ("values",),
 }
 
 
@@ -105,8 +107,9 @@ async def artifact_analysis(project_id: str, artifact_id: str, session: Session)
     row = await require_artifact(session, project_id, artifact_id)
     has_content = row.storage_path is not None and row.sha256 is not None
     results = (await session.scalars(select(AnalysisResultRow).where(AnalysisResultRow.artifact_id == row.id).order_by(AnalysisResultRow.analyzer))).all()
+    file_type = row.file_type or ("DIRECTORY" if row.kind == "directory" else None)
     return ArtifactAnalysisOut(
-        applicable=[analyzer_out(a) for a in registry.applicable(row.file_type, has_content)],
+        applicable=[analyzer_out(a) for a in registry.applicable(file_type, has_content)],
         results=[result_out(r) for r in results],
     )
 
@@ -120,16 +123,19 @@ async def start_analysis(project_id: str, artifact_id: str, body: AnalysisReques
     """Runs the named analyzers on one artifact (spec section 55). Cached results are reused unless `force` is set."""
     await require_project(session, project_id)
     row = await require_artifact(session, project_id, artifact_id)
-    if row.storage_path is None or row.sha256 is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"{row.kind} artifacts have no content to analyze")
     names = list(dict.fromkeys(body.analyzers))
+    manifest = all(n in registry.ANALYZERS and registry.ANALYZERS[n].input == "manifest" for n in names) and bool(names)
+    has_content = row.storage_path is not None and row.sha256 is not None
+    if not has_content and not manifest:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{row.kind} artifacts have no content to analyze")
+    file_type = row.file_type or ("DIRECTORY" if row.kind == "directory" else None)
     for name in names:
         try:
             analyzer = registry.get(name)
             analyzer.clean_config(body.config.get(name))
         except ValueError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-        if not analyzer.can_process(row.file_type, True):
+        if not analyzer.can_process(file_type, has_content):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{analyzer.title} does not support {row.file_type or 'this'} artifacts")
         if analyzer.hidden:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown analyzer {name!r}")

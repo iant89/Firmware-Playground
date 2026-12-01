@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
         emit({"t": "start", "id": tid, "at": time.time()})
         try:
             analyzer = get(task["analyzer"])
-            result = analyzer.function()(Path(task["input"]), **task["config"])
+            result = analyzer.function()(Path(task["input"]), **task["config"], **(task.get("resources") or {}))
             data = json.dumps(result, separators=(",", ":"), allow_nan=False)
             if len(data) > request["max_result_bytes"]:
                 raise ValueError(f"result is {len(data):,} bytes, over the {request['max_result_bytes']:,} byte limit")

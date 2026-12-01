@@ -21,6 +21,8 @@ from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from app.analysis.configfiles import FORMATS as CONFIG_FORMAT_NAMES
+
 ANY = None  # supports every artifact that has stored content
 
 
@@ -56,8 +58,16 @@ class Analyzer:
     externals: tuple[str, ...] = ()
     # Internal helpers (the listing view's disassembler) are not listed by the API and never scheduled.
     hidden: bool = False
+    # What the worker reads: "file" (the artifact's bytes) or "manifest" (a JSON listing of many files that the
+    # service builds, for analyzers that look at a whole directory tree such as a web root).
+    input: str = "file"
+    # Extra inputs the service resolves before running, which become part of the configuration and so of the
+    # cache key: "yara-rules" adds the active YARA rule set's hash.
+    resources: tuple[str, ...] = ()
 
     def can_process(self, file_type: str | None, has_content: bool) -> bool:
+        if self.input == "manifest":
+            return (file_type or "") in (self.supports or ())
         if not has_content:
             return False
         return self.supports is ANY or (file_type or "") in self.supports
@@ -138,6 +148,11 @@ RAW_CODE_CONFIG = (
     ConfigField("arch", "choice", "auto", choices=ARCH_CHOICES, description="Architecture of a raw image. ELF files use their header."),
     ConfigField("base_address", "int", 0, 0, (1 << 64) - 1, description="Load address of a raw image. ELF files use their segments."),
 )
+
+# Types YARA scans automatically (the firmware image is always scanned). Media and containers are left out: their
+# contents are scanned as the files extracted from them.
+YARA_AUTO_TYPES = frozenset({"ELF", "BINARY", "TEXT", "SCRIPT", "CONFIGURATION", "KEY", "CERTIFICATE", "PE", "DATABASE"})
+CONFIG_FORMATS = CONFIG_FORMAT_NAMES
 
 ANALYZERS: dict[str, Analyzer] = {
     a.name: a
@@ -241,6 +256,47 @@ ANALYZERS: dict[str, Analyzer] = {
             hidden=True,
         ),
         Analyzer(
+            name="yara",
+            title="YARA",
+            version="1.0.0",
+            description="Built-in and imported YARA rules. Matches, with their offsets and matched strings, become findings.",
+            entry="app.analysis.yara_scan:analyze_yara",
+            summary="app.analysis.yara_scan:summarize",
+            produces=("YARA matches", "Matched offsets", "Matched strings", "Findings"),
+            packages=("yara-python",),
+            config=(ConfigField("timeout", "int", 60, 5, 600, description="Seconds YARA may spend on one file."),),
+            resources=("yara-rules",),
+            auto="root+types",
+            auto_types=YARA_AUTO_TYPES,
+        ),
+        Analyzer(
+            name="config-analyzer",
+            title="Configuration",
+            version="1.0.0",
+            description="Accounts, hosts, DNS, inittab, init scripts, UCI, NVRAM, U-Boot environment, BusyBox and sshd configuration. "
+            "On the firmware image it looks for U-Boot environments and NVRAM blocks.",
+            entry="app.analysis.configfiles:analyze_config",
+            summary="app.analysis.configfiles:summarize",
+            produces=("Users", "Password hashes", "Services", "Hosts", "DNS servers", "UCI options", "NVRAM variables",
+                      "U-Boot variables", "Findings"),  # fmt: skip
+            config=(ConfigField("format", "choice", "auto", choices=CONFIG_FORMATS, description="Configuration format. Auto detects it from the content."),),
+            # The automatic plan picks files by path (/etc/passwd, /etc/config/*...) and scans the firmware image.
+            auto="paths",
+        ),
+        Analyzer(
+            name="web-analyzer",
+            title="Web application",
+            version="1.0.0",
+            description="Pages, scripts, styles, images, templates, CGI programs, server configuration and HTTP endpoints "
+            "of an embedded web application. Runs on a web root directory or a filesystem.",
+            entry="app.analysis.webapp:analyze_webapp",
+            summary="app.analysis.webapp:summarize",
+            produces=("Pages", "JavaScript", "CSS", "Images", "Templates", "CGI binaries", "Web server configuration", "HTTP endpoints", "Findings"),
+            supports=frozenset({"DIRECTORY", "FILESYSTEM"}),
+            input="manifest",
+            auto="webroots",
+        ),
+        Analyzer(
             name="sqlite-viewer",
             title="SQLite viewer",
             version="1.0.0",
@@ -274,7 +330,7 @@ def automatic(file_type: str | None, has_content: bool, *, is_root: bool) -> lis
     """Analyzers the automatic plan runs on this artifact."""
     out = []
     for a in visible():
-        if not a.can_process(file_type, has_content):
+        if a.input != "file" or not a.can_process(file_type, has_content):
             continue
         if (is_root and "root" in a.auto) or ("types" in a.auto and (file_type or "") in a.auto_types):
             out.append(a)

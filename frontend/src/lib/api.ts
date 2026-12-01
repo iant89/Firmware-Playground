@@ -221,10 +221,11 @@ export function errorMessage(body: unknown): string | null {
   return typeof error === 'string' ? error : null;
 }
 
-function query(params: Record<string, string | number | undefined>): string {
+function query(params: Record<string, string | number | readonly (string | number)[] | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) search.set(key, String(value));
+    if (Array.isArray(value)) for (const item of value) search.append(key, String(item));
+    else if (value !== undefined) search.set(key, String(value));
   }
   const text = search.toString();
   return text ? `?${text}` : '';
@@ -816,3 +817,216 @@ export function sameAddress(a: string | null | undefined, b: string | null | und
     return false;
   }
 }
+
+// --- Phase 5: findings, YARA, configuration, web applications, search, graph -------------------
+
+export type Severity = 'CRITICAL' | 'WARNING' | 'NOTICE' | 'INFORMATION';
+export const SEVERITIES: Severity[] = ['CRITICAL', 'WARNING', 'NOTICE', 'INFORMATION'];
+
+/** Where a finding or search hit shows in an artifact's views. Addresses are numbers here (from the index). */
+export interface ViewLocation {
+  view?: 'details' | 'hex' | 'strings' | 'config' | 'web' | 'yara' | 'code' | 'elf' | string;
+  offset?: number | null;
+  length?: number | null;
+  address?: number | null;
+  mode?: 'decompiled' | string;
+  line?: number;
+  endpoint?: string;
+  rule?: string;
+  finding?: number;
+  category?: string;
+}
+
+export interface ProjectFinding {
+  id: number;
+  artifact: ArtifactRef;
+  source: string;
+  severity: Severity;
+  category: string;
+  title: string;
+  description: string;
+  value: string;
+  offset: number | null;
+  length: number | null;
+  location: ViewLocation;
+  details: Record<string, unknown>;
+  created_at: number;
+}
+
+export interface FindingsPage {
+  total: number;
+  offset: number;
+  items: ProjectFinding[];
+  by_severity: Partial<Record<Severity, number>>;
+  by_source: Record<string, number>;
+}
+
+export interface FindingsQuery {
+  severity?: Severity[];
+  source?: string[];
+  artifact_id?: string;
+  q?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface YaraRule {
+  id: string;
+  name: string;
+  builtin: boolean;
+  enabled: boolean;
+  rule_names: string[];
+  sha256: string;
+  source: string | null;
+  created_at: number | null;
+  updated_at: number | null;
+}
+
+export interface YaraStatus {
+  available: boolean;
+  version: string | null;
+  ruleset: string | null;
+  rules: YaraRule[];
+}
+
+export interface YaraMatchString {
+  identifier: string;
+  count: number;
+  instances: { offset: number; length: number; hex: string; text: string }[];
+}
+
+export interface YaraMatch {
+  rule: string;
+  namespace: string;
+  tags: string[];
+  meta: Record<string, string | number | boolean>;
+  offset: number | null;
+  strings: YaraMatchString[];
+}
+
+export interface YaraData {
+  ruleset: string;
+  rules: number;
+  matches: YaraMatch[];
+  truncated: boolean;
+}
+
+export interface ConfigFinding {
+  severity: Severity;
+  category: string;
+  title: string;
+  description: string;
+  value: string;
+  line?: number;
+  offset?: number;
+}
+
+export interface ConfigData {
+  format: string;
+  title: string;
+  columns: string[];
+  records: Record<string, string | number | null>[];
+  findings: ConfigFinding[];
+  notes: string[];
+  truncated: boolean;
+  blocks?: { kind: string; offset: number; size: number; variables: number; redundant?: boolean }[];
+}
+
+export interface WebEndpoint {
+  path: string;
+  kinds: string[];
+  methods: string[];
+  sources: string[];
+  flag?: string;
+}
+
+export interface WebData {
+  roots: string[];
+  counts: Record<string, number>;
+  files: Record<string, string[]>;
+  endpoints: WebEndpoint[];
+  servers: { file: string; server: string; settings: Record<string, string[]>; endpoints_in_binary?: number }[];
+  findings: (ConfigFinding & { sources?: string[] })[];
+  notes: string[];
+  truncated: boolean;
+}
+
+export interface SearchHit {
+  kind: string;
+  text: string;
+  context: string;
+  artifact: ArtifactRef;
+  location: ViewLocation;
+  severity: Severity | null;
+}
+
+export interface SearchGroup {
+  kind: string;
+  label: string;
+  total: number;
+  hits: SearchHit[];
+}
+
+export interface GlobalSearch {
+  query: string;
+  groups: SearchGroup[];
+}
+
+export interface GraphNode {
+  id: string;
+  kind: 'artifact' | 'function' | 'rule';
+  label: string;
+  artifact_id: string | null;
+  artifact_kind: string | null;
+  file_type: string | null;
+  path: string | null;
+  address: number | null;
+  findings: number;
+  severity: Severity | null;
+  expandable: boolean;
+  collapsed: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: string;
+  label: string | null;
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  focus: string | null;
+  truncated: boolean;
+  kinds: string[];
+}
+
+export const intelApi = {
+  findings: (projectId: string, filter: FindingsQuery = {}) => request<FindingsPage>(`/projects/${enc(projectId)}/findings${query({ ...filter })}`),
+  yara: () => request<YaraStatus>('/yara'),
+  importRule: (body: { name: string; source: string; enabled?: boolean }) =>
+    request<YaraRule>('/yara/rules', { method: 'POST', body: JSON.stringify(body) }),
+  updateRule: (id: string, body: { enabled?: boolean; source?: string }) =>
+    request<YaraRule>(`/yara/rules/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteRule: async (id: string) => {
+    const response = await fetch(`/api/yara/rules/${enc(id)}`, { method: 'DELETE' });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as unknown;
+      throw new ApiError(errorMessage(body) ?? response.statusText, response.status);
+    }
+  },
+  scanYara: (projectId: string, artifactId: string, body: { recursive?: boolean; force?: boolean; timeout?: number } = {}) =>
+    request<Job>(`${artifactBase(projectId, artifactId)}/yara`, { method: 'POST', body: JSON.stringify(body) }),
+  yaraExportUrl: (projectId: string) => `/api/projects/${enc(projectId)}/yara/matches?download=true`,
+  search: (projectId: string, q: string, kind?: string[], limit = 10) =>
+    request<GlobalSearch>(`/projects/${enc(projectId)}/search${query({ q, kind, limit })}`),
+  graph: (projectId: string, focus?: string | null, limit?: number) => request<Graph>(`/projects/${enc(projectId)}/graph${query({ focus: focus ?? undefined, limit })}`),
+};
+
+/** Badge tone for a finding severity. */
+export function severityTone(severity: string | null | undefined): 'error' | 'warning' | 'information' | 'neutral' {
+  return severity === 'CRITICAL' ? 'error' : severity === 'WARNING' ? 'warning' : severity === 'NOTICE' ? 'information' : 'neutral';
+}
+
+export const SEVERITY_LABELS: Record<Severity, string> = { CRITICAL: 'Critical', WARNING: 'Warning', NOTICE: 'Notice', INFORMATION: 'Information' };

@@ -15,7 +15,10 @@ import {
   type TableColumn,
   type UploadContext,
 } from '@enterprise-ui/react';
-import { api, uploadFirmware, type Artifact, type Job, type Project, type Tool } from '../lib/api';
+import { api, uploadFirmware, type Artifact, type Job, type Project, type Tool, type ViewLocation } from '../lib/api';
+import type { OpenRequest } from '../lib/navigation';
+import { ConfigWebView, FindingsView, SearchView, YaraRulesView } from '../intel/ProjectIntel';
+import { GraphView } from '../intel/GraphView';
 import { formatBytes, formatOffset, formatTime } from '../lib/format';
 import { useProjectJobs } from '../lib/useJobs';
 import { FilesystemExplorer } from '../discovery/FilesystemExplorer';
@@ -39,7 +42,7 @@ export function ProjectWorkspace({ projectId }: Props) {
   const [version, setVersion] = useState(0);
   // Bumped when an analysis job finishes, so analysis views reload without resetting the file tree.
   const [analysisVersion, setAnalysisVersion] = useState(0);
-  const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
+  const [focus, setFocus] = useState<OpenRequest | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -61,8 +64,9 @@ export function ProjectWorkspace({ projectId }: Props) {
     else setVersion((v) => v + 1);
   });
 
-  const openInFiles = useCallback((artifactId: string) => {
-    setFocus({ id: artifactId, nonce: Date.now() });
+  // Every "open this artifact" link (findings, search, graph, binaries) lands in the Files tab, at the view the link names.
+  const openInFiles = useCallback((artifactId: string, location?: ViewLocation | null) => {
+    setFocus({ id: artifactId, nonce: Date.now(), location: location ?? null });
     setTab('files');
   }, []);
 
@@ -100,6 +104,11 @@ export function ProjectWorkspace({ projectId }: Props) {
             </Tab>
             <Tab value="binary">Binary analysis</Tab>
             <Tab value="binaries">Binaries</Tab>
+            <Tab value="findings">Findings</Tab>
+            <Tab value="search">Search</Tab>
+            <Tab value="graph">Graph</Tab>
+            <Tab value="configweb">Config &amp; web</Tab>
+            <Tab value="yara">YARA</Tab>
             <Tab value="artifacts">Artifacts</Tab>
           </TabList>
           <TabPanel value="overview">
@@ -129,6 +138,13 @@ export function ProjectWorkspace({ projectId }: Props) {
           <TabPanel value="binaries">
             {tab === 'binaries' && <BinariesView projectId={projectId} onOpen={openInFiles} />}
           </TabPanel>
+          <TabPanel value="findings">{tab === 'findings' && <FindingsView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
+          <TabPanel value="search">
+            <SearchView projectId={projectId} onOpen={openInFiles} />
+          </TabPanel>
+          <TabPanel value="graph">{tab === 'graph' && <GraphView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
+          <TabPanel value="configweb">{tab === 'configweb' && <ConfigWebView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
+          <TabPanel value="yara">{tab === 'yara' && <YaraRulesView projectId={projectId} firmwareId={firmware.id} />}</TabPanel>
           <TabPanel value="artifacts">
             <ArtifactsTab projectId={projectId} version={version} />
           </TabPanel>

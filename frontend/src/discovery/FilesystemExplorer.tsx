@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, EmptyState, MessageStrip, SplitView, Tree } from '@enterprise-ui/react';
 import { api, type Artifact } from '../lib/api';
 import { buildTree, newlyExpanded } from '../lib/artifacts';
+import type { OpenRequest } from '../lib/navigation';
 import { ArtifactPanel } from './ArtifactPanel';
 
 interface Props {
@@ -10,7 +11,7 @@ interface Props {
   /** Changes when discovery results change, so the tree reloads. */
   version: number;
   /** An artifact to reveal and select, from another view. `nonce` changes on every request. */
-  focus?: { id: string; nonce: number } | null;
+  focus?: OpenRequest | null;
 }
 
 /**
@@ -140,7 +141,13 @@ export function FilesystemExplorer({ projectId, firmware, version, focus }: Prop
         end={
           <div className="fp-detail">
             {selected ? (
-              <ArtifactPanel projectId={projectId} artifactId={selected} onNavigate={navigate} />
+              <ArtifactPanel
+                projectId={projectId}
+                artifactId={selected}
+                onNavigate={navigate}
+                location={focus && focus.id === selected ? focus.location : null}
+                locationNonce={focus && focus.id === selected ? focus.nonce : undefined}
+              />
             ) : (
               <EmptyState title="Select an artifact" headingLevel={3} size="sm" />
             )}

@@ -113,3 +113,51 @@ def analysis_firmware() -> bytes:
     )
     kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
     return kernel + b"\xff" * (0x4000 - len(kernel)) + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096
+
+
+def uboot_env(variables: dict[str, str], size: int = 0x1000) -> bytes:
+    """A binary U-Boot environment: CRC32, then NUL-separated key=value pairs, padded to `size`."""
+    body = b"".join(f"{k}={v}".encode() + b"\0" for k, v in variables.items()) + b"\0"
+    body = body.ljust(size - 4, b"\0")
+    return struct.pack("<I", zlib.crc32(body)) + body
+
+
+PRIVATE_KEY = b"-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----\n"
+
+
+def intelligence_firmware() -> bytes:
+    """Phase 5: a root filesystem with accounts, init scripts, UCI, a web application and a private key,
+    plus a U-Boot environment partition in the raw image."""
+    index = b"""<html><body>
+<form action="/cgi-bin/login.cgi" method="post"><input name="user"></form>
+<a href="status.asp">Status</a> <a href="/help.html">Help</a>
+<script src="js/app.js"></script>
+</body></html>"""
+    app_js = b"""function reboot() { $.post('/cgi-bin/reboot.cgi', {}); }
+fetch("/api/v1/status").then(r => r.json());
+var x = new XMLHttpRequest(); x.open("GET", "/goform/telnetEnable?on=1");
+"""
+    rootfs = tar_bytes(
+        {
+            "bin/httpd": elf_fixture("httpd-arm"),
+            "lib/libc-2.31.so": b"\x7fELF-not-really" + b"\0" * 64,
+            "lib/libcfg.so.1": elf_fixture("libcfg-mips.so"),
+            "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nadmin:$1$salt$qwertyuiopasdfghjklzxc:0:0::/:/bin/sh\nguest::1000:1000::/home/guest:/bin/sh\n",
+            "etc/shadow": b"root:$1$abcd$0123456789abcdefghijkl:18000:0:99999:7:::\nnobody:*:18000:0:99999:7:::\n",
+            "etc/inittab": b"::sysinit:/etc/init.d/rcS\nttyS0::respawn:/bin/sh\n",
+            "etc/init.d/rcS": b"#!/bin/sh\nmount -t proc proc /proc\n/usr/sbin/telnetd -l /bin/sh -p 2323 &\n/usr/sbin/httpd -h /www &\n",
+            "etc/config/wireless": b"config wifi-iface 'default_radio0'\n\toption ssid 'Router'\n\toption key 'SuperSecret123'\n\toption encryption 'psk2'\n",
+            "etc/hosts": b"127.0.0.1 localhost\n10.0.0.5 update.vendor.example\n",
+            "etc/ssl/server.key": PRIVATE_KEY,
+            "www/index.html": index,
+            "www/js/app.js": app_js,
+            "www/css/site.css": b"body { color: red; }\n",
+            "www/logo.png": png_bytes(),
+            "www/status.asp": b"<% getStatus(); %>\n",
+            "www/cgi-bin/login.cgi": elf_fixture("httpd-arm"),
+        },
+        symlinks={"lib/libc.so.6": "libc-2.31.so"},
+    )
+    env = uboot_env({"bootcmd": "bootm 0x9f020000", "bootargs": "console=ttyS0,115200 root=/dev/mtdblock2", "bootdelay": "3", "serverip": "192.168.1.10"})
+    kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
+    return kernel + b"\xff" * (0x4000 - len(kernel)) + env + b"\xff" * 0x1000 + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096

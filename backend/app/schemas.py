@@ -472,3 +472,127 @@ class DecompiledOut(BaseModel):
     error: str | None
     links: list[DecompiledLinkOut]
     ghidra: str | None
+
+
+# --- Phase 5: findings, YARA, configuration, web applications, search, graph ---------------
+
+
+class ProjectFindingOut(BaseModel):
+    """A finding (spec section 42). `artifact` is the artifact that produced it; `location` says which view shows it."""
+
+    id: int
+    artifact: ArtifactRef
+    source: str
+    severity: str
+    category: str
+    title: str
+    description: str
+    value: str
+    offset: int | None
+    length: int | None
+    location: dict[str, Any]
+    details: dict[str, Any]
+    created_at: int
+
+
+class FindingsPageOut(BaseModel):
+    total: int
+    offset: int
+    items: list[ProjectFindingOut]
+    by_severity: dict[str, int]
+    by_source: dict[str, int]
+
+
+class YaraRuleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    source: str = Field(min_length=1, max_length=1 << 20)
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class YaraRulePatch(BaseModel):
+    enabled: bool | None = None
+    source: str | None = Field(default=None, min_length=1, max_length=1 << 20)
+
+
+class YaraRuleOut(BaseModel):
+    id: str
+    name: str
+    builtin: bool
+    enabled: bool
+    rule_names: list[str]
+    sha256: str
+    source: str | None = None
+    created_at: int | None = None
+    updated_at: int | None = None
+
+
+class YaraStatusOut(BaseModel):
+    available: bool
+    version: str | None
+    ruleset: str | None
+    rules: list[YaraRuleOut]
+
+
+class YaraScanRequest(BaseModel):
+    recursive: bool = False
+    force: bool = False
+    timeout: int = Field(default=60, ge=5, le=600)
+
+
+class SearchHitOut(BaseModel):
+    kind: str
+    text: str
+    context: str
+    artifact: ArtifactRef
+    location: dict[str, Any]
+    severity: str | None = None
+
+
+class SearchGroupOut(BaseModel):
+    kind: str
+    label: str
+    total: int
+    hits: list[SearchHitOut]
+
+
+class GlobalSearchOut(BaseModel):
+    query: str
+    groups: list[SearchGroupOut]
+
+
+class GraphNodeOut(BaseModel):
+    id: str
+    kind: str  # artifact | function | rule
+    label: str
+    artifact_id: str | None = None
+    artifact_kind: str | None = None
+    file_type: str | None = None
+    path: str | None = None
+    address: int | None = None
+    findings: int = 0
+    severity: str | None = None
+    expandable: bool = False
+    collapsed: int = 0
+
+
+class GraphEdgeOut(BaseModel):
+    source: str
+    target: str
+    kind: str
+    label: str | None = None
+
+
+class GraphOut(BaseModel):
+    nodes: list[GraphNodeOut]
+    edges: list[GraphEdgeOut]
+    focus: str | None
+    truncated: bool
+    kinds: list[str]

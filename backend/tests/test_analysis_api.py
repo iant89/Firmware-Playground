@@ -46,7 +46,7 @@ def run_analysis(client: TestClient, project_id: str, artifact_id: str, body: di
 
 def test_analyzers_declare_capabilities(client: TestClient) -> None:
     analyzers = {a["name"]: a for a in client.get("/api/analyzers").json()}
-    assert set(analyzers) == {"binary-metadata", "elf-analyzer", "strings", "entropy", "sqlite-viewer", "disassembly", "ghidra"}
+    assert set(analyzers) == {"binary-metadata", "elf-analyzer", "strings", "entropy", "sqlite-viewer", "disassembly", "ghidra", "yara", "config-analyzer", "web-analyzer"}
     elf = analyzers["elf-analyzer"]
     assert elf["supports"] == ["ELF"] and "Dependencies" in elf["produces"] and elf["available"]
     assert "lief" in elf["tool_version"] and "pyelftools" in elf["tool_version"]
@@ -66,11 +66,12 @@ def test_automatic_plan_after_discovery(client: TestClient, analyzed) -> None:
 
     root = client.get(f"/api/projects/{project_id}/artifacts/{firmware['id']}/analysis").json()
     names = {r["analyzer"]: r for r in root["results"]}
-    assert set(names) == {"binary-metadata", "entropy", "strings"}
+    # Phase 5 adds YARA (when installed) and the configuration scan of the image.
+    assert set(names) - {"yara"} == {"binary-metadata", "entropy", "strings", "config-analyzer"}
     meta = names["binary-metadata"]
     assert meta["status"] == "complete" and meta["input_sha256"] == client.get(f"/api/projects/{project_id}/artifacts/{firmware['id']}").json()["artifact"]["hashes"]["sha256"]
     assert meta["output_hash"] and meta["tool_version"].startswith("numpy") and meta["stale"] is False
-    assert {a["name"] for a in root["applicable"]} == {"binary-metadata", "entropy", "strings", "disassembly", "ghidra"}
+    assert {a["name"] for a in root["applicable"]} == {"binary-metadata", "entropy", "strings", "disassembly", "ghidra", "yara", "config-analyzer"}
 
     httpd = find(client, project_id, "/bin/httpd")
     copy = find(client, project_id, "/bin/httpd-copy")
