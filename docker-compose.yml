@@ -1,8 +1,11 @@
-# Runs the whole Phase 1 stack: PostgreSQL, the API and the web UI.
+# Runs the whole stack: PostgreSQL, the API and the web UI.
 #
 # Start the stack:
 #   docker compose up --build
 # and open http://localhost:8080
+#
+# Binwalk is optional. Include it in the API image with:
+#   FP_WITH_BINWALK=true docker compose up --build
 #
 # Set FP_POSTGRES_PASSWORD in the environment or a .env file to change the database password.
 name: firmware-playground
@@ -24,11 +27,21 @@ services:
     restart: unless-stopped
 
   api:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        WITH_BINWALK: ${FP_WITH_BINWALK:-false}
+    # Firmware is hostile input (spec section 36). The API runs as a non-root user; these
+    # settings stop it from gaining privileges. Extractors run in child processes with rlimits.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       FP_DATABASE_URL: postgresql+asyncpg://postgres:${FP_POSTGRES_PASSWORD:-postgres}@db:5432/fp_dev
       FP_DATA_DIR: /data
       FP_MAX_UPLOAD_BYTES: ${FP_MAX_UPLOAD_BYTES:-536870912}
+      FP_DISCOVERY_MAX_DEPTH: ${FP_DISCOVERY_MAX_DEPTH:-8}
     volumes:
       - fpdata:/data
     depends_on:

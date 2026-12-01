@@ -2,12 +2,13 @@
 
 A firmware reverse-engineering and analysis workbench. You import a firmware image into a project, and the workbench turns it into structured, navigable artifacts.
 
-Status: Phase 1 (foundation). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
+Status: Phase 2 (firmware discovery). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
 
 ## Layout
 
 ```
-backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds
+backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds,
+              firmware discovery (app/discovery) and tool providers (app/tools)
 frontend/     React + TypeScript UI on ENTERPRISE-UI
 scripts/      vendor-enterprise-ui.sh rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
 assets/brand/ brand kit (icons, favicons, splash). Web copies live in frontend/public/
@@ -19,6 +20,8 @@ docs/         design specification and visual identity prompt
 - Python 3.12 or newer
 - Node.js 22.12 or newer, and npm
 - PostgreSQL 14 or newer, running locally
+- Optional: Binwalk (2.x or 3.x) on `PATH`. Without it, JFFS2, CramFS, ext, UBI and 7-Zip
+  contents are detected but not extracted; everything else works.
 
 ## Quick start
 
@@ -76,6 +79,19 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_DATA_DIR` | `data` | Where project files are stored (`data/projects/<id>/...`) |
 | `FP_MAX_UPLOAD_BYTES` | `536870912` (512 MiB) | Largest accepted firmware image |
 | `FP_JOB_WORKERS` | `2` | Concurrent job workers |
+| `FP_AUTO_DISCOVERY` | `true` | Run discovery automatically after an upload is hashed |
+| `FP_DISCOVERY_MAX_DEPTH` | `8` | Default extraction depth (0 to 32; can be set per run) |
+| `FP_DISCOVERY_MAX_ARTIFACTS` | `20000` | Most artifacts one discovery run may create |
+| `FP_DISCOVERY_MAX_BYTES` | `2147483648` (2 GiB) | Most bytes one discovery run may extract |
+| `FP_DISCOVERY_TIMEOUT_S` | `1800` | Wall-clock budget for one discovery run |
+| `FP_EXTRACTOR_MEMORY_BYTES` | `1073741824` (1 GiB) | Memory limit for each extractor process |
+| `FP_EXTRACTOR_CPU_S` | `120` | CPU-time limit for each extractor process |
+| `FP_EXTRACTOR_WALL_S` | `300` | Wall-clock limit for each extractor process |
+| `FP_EXTRACTOR_MAX_FILE_BYTES` | `536870912` (512 MiB) | Largest single extracted file; larger ones are truncated |
+| `FP_SIGNATURES_DIR` | unset | Directory of extra `*.yaml` signature files (same format as `backend/app/discovery/signatures.yaml`) |
+| `FP_BINWALK_ENABLED` | `true` | Use Binwalk when it is installed |
+| `FP_BINWALK_EXTRACT` | `true` | Let Binwalk extract formats the native extractors cannot |
+| `FP_BINWALK_PATH` | unset | Binwalk executable, if not `binwalk` on `PATH` |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -88,6 +104,12 @@ docker compose up --build
 ```
 
 Then open `http://localhost:8080`. Project data is kept in the `fpdata` volume and the database in `pgdata`. Set `FP_POSTGRES_PASSWORD` to change the database password.
+
+Binwalk is not in the API image by default. To include Debian's Binwalk and the extractors it calls:
+
+```bash
+FP_WITH_BINWALK=true docker compose up --build
+```
 
 The web container serves the built UI with nginx and proxies `/api` and `/ws` to the API.
 
@@ -132,7 +154,16 @@ npm run build
 | `POST /api/projects` | Create a project (`{"name": "...", "description": "..."}`) |
 | `GET /api/projects/{id}` | One project |
 | `POST /api/projects/{id}/firmware?name=...` | Upload the firmware image as a raw body. Returns the artifact and its hashing job. One image per project. |
-| `GET /api/projects/{id}/artifacts` | Artifacts in a project |
+| `GET /api/projects/{id}/artifacts` | Artifacts in a project. Filters: `parent_id`, `file_type`, `kind`, `limit`, `offset` |
+| `GET /api/projects/{id}/artifacts/{aid}` | One artifact with its ancestors, the extraction that produced it, and its relationships |
+| `GET /api/projects/{id}/artifacts/{aid}/children` | Direct children (directories first), each with a child count |
+| `GET /api/projects/{id}/artifacts/{aid}/content?offset=&length=` | Raw bytes, at most 1 MiB per request, served as an attachment |
+| `GET /api/projects/{id}/filesystem` | Extracted filesystems and archives (roots of the explorer) |
+| `POST /api/projects/{id}/discovery` | Re-run discovery (`{"max_depth": 8}`). Replaces earlier results |
+| `GET /api/projects/{id}/signatures` | Signature hits in the firmware (or `?artifact_id=`) |
+| `GET /api/projects/{id}/extractions` | Extraction provenance records |
+| `GET /api/projects/{id}/relationships` | Artifact relationships. Filters: `artifact_id`, `kind` |
+| `GET /api/tools` | Installed analysis tools and versions |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -140,8 +171,27 @@ npm run build
 
 Each WebSocket message is JSON: `{"type": "job", "job": {...}}`.
 
+## Firmware discovery
+
+After an upload is hashed, a `discover-firmware` job runs:
+
+1. The **signature engine** scans the image with the signatures in `backend/app/discovery/signatures.yaml` (plus any in `FP_SIGNATURES_DIR`). Each match is validated by a header parser, so random bytes that happen to look like a magic number are dropped.
+2. **Structure detection** turns the hits into a layout: structures, padding (erased flash or zero fill) and unknown data.
+3. Each structure is **carved** into its own artifact and **extracted**. Native extractors handle gzip, xz, LZMA, bzip2, tar, ZIP, CPIO, SquashFS 4 (gzip/xz), uImage and TRX. Binwalk, when installed, adds its own scan results and extracts formats the native code cannot.
+4. Everything extracted is identified and, if it is another container, extracted again, up to the configured depth.
+
+Every extraction records its parent, source offset and size, tool and version, status and the artifacts it produced. Artifacts are linked by `CONTAINS`, `EXTRACTED_FROM`, `DERIVED_FROM` and `REFERENCES` (symlinks and hardlinks) relationships.
+
+Firmware is treated as hostile input:
+
+- Extractors run in separate processes with memory, CPU-time, file-size and open-file limits and a wall-clock timeout. Binwalk runs under the same limits.
+- Paths from archives are only stored as text. Extracted bytes are stored by SHA-256 under `data/projects/<id>/artifacts/`, so a hostile name such as `../../etc/passwd` cannot write outside the project. Symlinks are recorded, never created or followed.
+- Recursion stops at the depth limit. Content that repeats an ancestor is not expanded again, and identical content is expanded once.
+- Per-file, per-run byte and artifact limits stop decompression bombs.
+
 ## Storage
 
 - The uploaded firmware is written to `data/projects/<id>/firmware/original.bin` and made read-only. The system never modifies it.
-- Metadata (projects, artifacts, jobs) is stored in PostgreSQL. Large binaries stay on disk, as the spec requires.
-- Jobs are not retried, cancelled or time-limited yet. A job that was running during a restart is marked failed.
+- Extracted and carved artifacts are stored read-only in `data/projects/<id>/artifacts/<sha256 prefix>/<sha256>`. Identical content is stored once. Re-running discovery replaces them.
+- Metadata (projects, artifacts, relationships, extractions, signature hits, jobs) is stored in PostgreSQL. Large binaries stay on disk, as the spec requires.
+- Jobs are not retried or cancelled yet. A job that was running during a restart is marked failed.
