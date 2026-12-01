@@ -1,0 +1,52 @@
+# Runs the whole Phase 1 stack: PostgreSQL, the API and the web UI.
+#
+# Before the first build, create the ENTERPRISE-UI tarball on the host:
+#   ./scripts/vendor-enterprise-ui.sh
+#
+# Then:
+#   docker compose up --build
+# and open http://localhost:8080
+#
+# Set FP_POSTGRES_PASSWORD in the environment or a .env file to change the database password.
+name: firmware-playground
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${FP_POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: fp_dev
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fp_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      FP_DATABASE_URL: postgresql+asyncpg://postgres:${FP_POSTGRES_PASSWORD:-postgres}@db:5432/fp_dev
+      FP_DATA_DIR: /data
+      FP_MAX_UPLOAD_BYTES: ${FP_MAX_UPLOAD_BYTES:-536870912}
+    volumes:
+      - fpdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  fpdata:

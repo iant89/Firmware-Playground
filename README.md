@@ -51,7 +51,7 @@ python3 -m venv .venv
 .venv/bin/uvicorn app.main:create_app --factory --port 8080
 ```
 
-The API is then at `http://127.0.0.1:8080/api`, and the health check is `/api/health`. Tables are created on startup.
+The API is then at `http://127.0.0.1:8080/api`, and the health check is `/api/health`. The schema is brought up to date with Alembic migrations on every startup, so a fresh database needs no manual step.
 
 ### 4. Start the frontend
 
@@ -77,6 +77,31 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_JOB_WORKERS` | `2` | Concurrent job workers |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
+
+## Docker
+
+The Compose file runs the whole stack (PostgreSQL, API and web UI):
+
+```bash
+./scripts/vendor-enterprise-ui.sh   # on the host, once: the frontend image needs the tarball
+docker compose up --build
+```
+
+Then open `http://localhost:8080`. Project data is kept in the `fpdata` volume and the database in `pgdata`. Set `FP_POSTGRES_PASSWORD` to change the database password.
+
+The web container serves the built UI with nginx and proxies `/api` and `/ws` to the API.
+
+## Database migrations
+
+The schema is managed by Alembic (`backend/migrations/`). Migrations run on app startup.
+
+To change the models, generate a revision from the `backend/` directory and review it before committing:
+
+```bash
+.venv/bin/alembic revision --autogenerate -m "describe the change"
+```
+
+Autogenerate needs an empty or current database. The `test_migrations.py` tests fail if the models and the migrations drift apart.
 
 ## Tests
 

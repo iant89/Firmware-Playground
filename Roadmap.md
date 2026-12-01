@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 follow-up in progress; PR #2 merged).
+Last updated: 2026-12-01 (PR #2 and PR #3 merged; Docker and migrations in progress).
 
 ---
 
@@ -25,10 +25,11 @@ Last updated: 2026-12-01 (Phase 1 follow-up in progress; PR #2 merged).
 | Firmware upload | Done | Raw body, streamed to disk, one firmware image per project, 413 above the size limit, 409 on a second image. |
 | Artifact storage | Partial | Artifact metadata in PostgreSQL. Original image in `data/projects/<id>/firmware/original.bin`, read-only. Derived artifact files do not exist yet (no extraction in Phase 1). |
 | SHA-256 hashing | Done | Computed in one streaming pass with MD5, SHA-1, entropy and MIME sniffing. Runs as the `hash-firmware` job. |
-| Database | Partial | PostgreSQL via SQLAlchemy 2 (async, asyncpg). Tables are created on startup with `create_all`. Alembic migrations are not set up yet, so a schema change needs a reset until they are. |
+| Database | Done | PostgreSQL via SQLAlchemy 2 (async, asyncpg). Schema managed by Alembic; migrations run on startup. Migration tests check that the head matches the models. |
 | Basic job system | Partial | Jobs persist in PostgreSQL. Two in-process asyncio workers. Queued jobs are requeued after a restart, and running jobs are marked failed. Not yet: retries, priorities, cancellation, timeouts, resource limits, dependencies. |
 | README with run steps | Done | Root `README.md`: prerequisites, setup, run commands, configuration, tests, API overview. |
 | Frontend unit tests | Done | Vitest with jsdom and Testing Library, in `frontend/src/__tests__/`. Run with `npm run test`. |
+| Docker and Compose | Partial | `docker-compose.yml` runs PostgreSQL, the API (`backend/Dockerfile`) and the web UI (`frontend/Dockerfile`, nginx proxying `/api` and `/ws`). Compose config validates. Images are not built in this environment (no Docker daemon here); see Open. |
 | WebSocket progress | Done | `/ws/projects/{id}` streams every job update for a project. `/ws/jobs/{id}` streams one job, starting with its current state. Progress is published at 4 Hz at most. |
 | Brand assets | Done | Full kit kept in `assets/brand/` (masters, `.ico`, `.icns`, PNG sizes, favicons, manifest, 4K and 1080p splash). Web-facing files are copied into `frontend/public/`. |
 | Favicons and web manifest | Done | Linked from `frontend/index.html`. `site.webmanifest` served from the site root. |
@@ -41,10 +42,14 @@ Phase 1 checks:
 - Frontend: 16 Vitest tests (formatting helpers, API client error handling, splash timing, job feed merge and reconnect). Typecheck and production build pass.
 - End-to-end browser run: create a project, upload a firmware image, and see a SHA-256 that matches a local hash. Mobile layout has no horizontal scroll.
 
+Verified for the Docker path:
+
+- The backend's pinned `requirements.txt` installs into a clean venv, migrations apply to a fresh database at startup, and an upload runs the hashing job to completion. This was done with the files the Dockerfile copies, outside Docker.
+- `npm ci` from the lockfile and the production build pass in a clean copy of the frontend.
+
 Open for Phase 1:
 
-- Docker or compose file for PostgreSQL and the API. Not started.
-- Alembic migrations. Deferred, see Skipped below.
+- Build the two images with `docker compose up --build` and check the stack end to end. No Docker daemon is available in the development container, so this has not been run.
 - Splash image is served from `public/` and is not part of the JS bundle. The 4K file is about 3 MB, so check page weight before wider use.
 
 Resolved:
@@ -139,5 +144,4 @@ Resolved:
 - **Signature scanner moved to Phase 2.** Spec v1.1 Phase 1 does not include it. The Rust version was removed with the Rust backend.
 - **Rescan endpoint removed.** It depended on the signature scanner, which is now in Phase 2. It comes back with that work.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
-- **Alembic not set up.** Tables are created on startup. Migrations are needed before the first schema change that must keep existing data.
 - **Ghidra, Binwalk, YARA, QEMU and other external tools.** None are installed or wired up yet. Their phases come later, so nothing has been skipped there.
