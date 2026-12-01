@@ -53,6 +53,7 @@ TIME_BUDGET_S = 100.0
 WINDOW_MAX_INSTRUCTIONS = 4000
 WINDOW_MAX_BYTES = 64 << 10
 
+START_MAIN = frozenset({"__libc_start_main", "__uClibc_main", "__uClibc_start_main"})
 NORETURN = frozenset(
     {"exit", "_exit", "_Exit", "abort", "__stack_chk_fail", "__assert_fail", "__chk_fail", "__fortify_fail", "longjmp",
      "siglongjmp", "pthread_exit", "__libc_start_main", "err", "errx", "verr", "verrx", "panic", "__cxa_throw", "__cxa_rethrow",
@@ -1074,6 +1075,8 @@ class Explorer:
                 continue
             if not img.is_code(start):
                 continue
+            if start != fn.address and start in self.functions:
+                continue  # another function's entry (a fall-through after an unrecognized noreturn call)
             state = dict(self.initial_state(fn))
             state.update(invariant)
             origins: dict[str, int] = {}  # register -> GOT/PLT slot it was loaded from
@@ -1084,6 +1087,10 @@ class Explorer:
             pending_end: tuple[list[int], bool] | None = None  # successors once the delay slot is decoded
             ended = False
             for insn in md.disasm(code, start):
+                if insn.address != start and insn.address != fn.address and insn.address in self.functions:
+                    # Ran into the entry of another function: stop without claiming it.
+                    ended = True
+                    break
                 if insn.address != start and insn.address in self.owner:
                     # Ran into another block: fall through to it.
                     if pending_end is None:
@@ -1146,7 +1153,7 @@ class Explorer:
                         state.update(invariant)
                         state.pop("t9", None)
                 elif kind == JUMP and target is not None:
-                    if target in self.functions and target != fn.address:
+                    if target != fn.address and (target in self.functions or self.foreign(fn, target)):
                         self.xref(insn.address, target, "jump")
                         self.add_function(target, fn.thumb, "tail-call")
                     else:
@@ -1196,6 +1203,13 @@ class Explorer:
                 break
         fn.instructions = count
 
+    def foreign(self, fn: Function, target: int) -> bool:
+        """A jump that leaves the function's section (into .plt) or lands on a symbol is a tail call."""
+        if target in self.img.names:
+            return True
+        here, there = self.img.region(fn.address), self.img.region(target)
+        return here is not None and there is not None and here is not there
+
     def split(self, block: Block, at: int) -> None:
         i = block.insns.index(at) if at in block.insns else None
         if i is None or i == 0:
@@ -1218,6 +1232,10 @@ class Explorer:
         value = state.get(reg) if reg else None
         if value is not None and self.img.is_code(value & ~1):
             self.first_args.append((target, value))
+            if self.callee_name(target) in START_MAIN:
+                # Stripped binaries: main is only reachable as the first argument of the C library's start routine.
+                arm = self.img.spec.family == "arm"
+                self.add_function(value & ~1 if arm else value, bool(value & 1) if arm else False, "main")
 
     def callee_name(self, target: int) -> str | None:
         fn = self.functions.get(target)
@@ -1338,7 +1356,7 @@ def _result(img: Image, ex: Explorer, seconds: float) -> dict[str, Any]:
         names.setdefault(slot, f"{sym}@got")
     # glibc and uClibc start code passes main to __libc_start_main / __uClibc_main as the first argument.
     for target, value in ex.first_args:
-        if ex.callee_name(target) in ("__libc_start_main", "__uClibc_main", "__uClibc_start_main"):
+        if ex.callee_name(target) in START_MAIN:
             address = value & ~1 if img.spec.family == "arm" else value
             if address in ex.functions and address not in names:
                 names[address] = "main"

@@ -161,3 +161,32 @@ var x = new XMLHttpRequest(); x.open("GET", "/goform/telnetEnable?on=1");
     env = uboot_env({"bootcmd": "bootm 0x9f020000", "bootargs": "console=ttyS0,115200 root=/dev/mtdblock2", "bootdelay": "3", "serverip": "192.168.1.10"})
     kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
     return kernel + b"\xff" * (0x4000 - len(kernel)) + env + b"\xff" * 0x1000 + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096
+
+
+def comparison_firmware(version: int) -> bytes:
+    """Phase 6: two releases of one router image. Version 2 changes the web server binary (new and changed functions),
+    accounts, Wi-Fi key, init script and U-Boot environment, adds and removes services, and moves the logo."""
+    v1 = version == 1
+    files = {
+        "usr/sbin/httpd": elf_fixture("httpd-x86_64" if v1 else "httpd2-x86_64"),
+        "usr/sbin/stripped": elf_fixture("httpd-x86_64-stripped" if v1 else "httpd2-x86_64-stripped"),
+        "lib/libcfg.so.1": elf_fixture("libcfg-mips.so"),
+        "etc/version": b"3.7.12\n" if v1 else b"3.8.0\n",
+        "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nguest::1000:1000::/home/guest:/bin/sh\n"
+        if v1
+        else b"root:x:0:0:root:/root:/bin/sh\nsupport:x:1001:1001::/home/support:/bin/sh\n",
+        "etc/init.d/rcS": b"#!/bin/sh\n/usr/sbin/telnetd -l /bin/sh -p 2323 &\n/usr/sbin/httpd -h /www &\n"
+        if v1
+        else b"#!/bin/sh\n/usr/sbin/httpd -h /www &\n/usr/bin/new_service --daemon &\n",
+        "etc/config/wireless": b"config wifi-iface 'radio0'\n\toption ssid 'Router'\n\toption key '" + (b"SuperSecret123" if v1 else b"An0ther-Secret!") + b"'\n",
+        ("www/logo.png" if v1 else "www/img/logo.png"): png_bytes(5, 4),
+        "www/index.html": b"<html><a href='/status.asp'>Status</a></html>\n" if v1 else b"<html><a href='/status.asp'>Status</a><a href='/goform/reset'>Reset</a></html>\n",
+    }
+    if v1:
+        files["usr/bin/old_service"] = b"#!/bin/sh\necho old\n"
+    else:
+        files["usr/bin/new_service"] = b"#!/bin/sh\necho new\n"
+    rootfs = tar_bytes(files)
+    env = uboot_env({"bootcmd": "bootm 0x9f020000", "bootdelay": "3" if v1 else "0", "serverip": "192.168.1.10"})
+    kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
+    return kernel + b"\xff" * (0x4000 - len(kernel)) + env + b"\xff" * 0x1000 + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096

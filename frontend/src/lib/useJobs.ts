@@ -12,6 +12,7 @@ export function useProjectJobs(projectId: string, onSettled?: (job: Job) => void
   settledRef.current = onSettled;
 
   useEffect(() => {
+    if (!projectId) return undefined;
     let closed = false;
     let socket: WebSocket | undefined;
     let retry: number | undefined;

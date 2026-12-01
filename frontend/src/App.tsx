@@ -4,13 +4,24 @@ import { Splash, useSplash } from './Splash';
 import { AppShell, ApplicationHeader, NavigationItem, SideNavigation } from '@enterprise-ui/react';
 import { ProjectList } from './pages/ProjectList';
 import { ProjectWorkspace } from './pages/ProjectWorkspace';
+import { ComparisonsPage } from './compare/ComparisonsPage';
+import { ComparisonView } from './compare/ComparisonView';
 
-type Route = { name: 'projects' } | { name: 'project'; id: string };
+type Route =
+  | { name: 'projects' }
+  | { name: 'project'; id: string }
+  | { name: 'compare'; base: string | null }
+  | { name: 'comparison'; id: string };
 
-/** Parses `#/projects` and `#/projects/:id`. Anything else falls back to the list. */
-function parseRoute(hash: string): Route {
-  const match = /^#\/projects\/([^/]+)$/.exec(hash);
-  return match ? { name: 'project', id: decodeURIComponent(match[1]) } : { name: 'projects' };
+/** Parses `#/projects`, `#/projects/:id`, `#/compare` (optionally `?base=:id`) and `#/compare/:id`. Anything else falls back to the list. */
+export function parseRoute(hash: string): Route {
+  const project = /^#\/projects\/([^/?]+)$/.exec(hash);
+  if (project) return { name: 'project', id: decodeURIComponent(project[1]) };
+  const comparison = /^#\/compare\/([^/?]+)$/.exec(hash);
+  if (comparison) return { name: 'comparison', id: decodeURIComponent(comparison[1]) };
+  const compare = /^#\/compare(?:\?base=([^&]+))?$/.exec(hash);
+  if (compare) return { name: 'compare', base: compare[1] ? decodeURIComponent(compare[1]) : null };
+  return { name: 'projects' };
 }
 
 function useRoute(): Route {
@@ -41,12 +52,27 @@ export function App() {
         />
       }
       navigation={
-        <SideNavigation activeId="projects" onNavigate={(_, event) => event.preventDefault()}>
+        <SideNavigation
+          activeId={route.name === 'compare' || route.name === 'comparison' ? 'compare' : 'projects'}
+          onNavigate={(id, event) => {
+            event.preventDefault();
+            window.location.hash = id === 'compare' ? '#/compare' : '#/projects';
+          }}
+        >
           <NavigationItem id="projects" label="Projects" href="#/projects" />
+          <NavigationItem id="compare" label="Compare" href="#/compare" />
         </SideNavigation>
       }
     >
-      {route.name === 'project' ? <ProjectWorkspace projectId={route.id} /> : <ProjectList />}
+      {route.name === 'project' ? (
+        <ProjectWorkspace projectId={route.id} />
+      ) : route.name === 'comparison' ? (
+        <ComparisonView key={route.id} comparisonId={route.id} />
+      ) : route.name === 'compare' ? (
+        <ComparisonsPage initialBase={route.base} />
+      ) : (
+        <ProjectList />
+      )}
     </AppShell>
     </>
   );
