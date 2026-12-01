@@ -1,31 +1,45 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Badge,
+  Button,
   Card,
   FileUploader,
   MessageStrip,
   ProgressBar,
+  StepInput,
+  Tab,
+  TabList,
+  TabPanel,
   Table,
+  Tabs,
   type TableColumn,
   type UploadContext,
 } from '@enterprise-ui/react';
-import { api, uploadFirmware, type Artifact, type Job, type Project } from '../lib/api';
+import { api, uploadFirmware, type Artifact, type Job, type Project, type Tool } from '../lib/api';
 import { formatBytes, formatOffset, formatTime } from '../lib/format';
 import { useProjectJobs } from '../lib/useJobs';
+import { FilesystemExplorer } from '../discovery/FilesystemExplorer';
+import { StructureView } from '../discovery/StructureView';
 
 interface Props {
   projectId: string;
 }
 
+const DEFAULT_DEPTH = 8;
+
 export function ProjectWorkspace({ projectId }: Props) {
   const [project, setProject] = useState<Project | null>(null);
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [firmware, setFirmware] = useState<Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState('overview');
+  // Bumped when a job finishes, so views that cache discovery results reload.
+  const [version, setVersion] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
-      const [p, a] = await Promise.all([api.getProject(projectId), api.listArtifacts(projectId)]);
+      const p = await api.getProject(projectId);
       setProject(p);
-      setArtifacts(a);
+      setFirmware(p.firmware_artifact_id ? (await api.getArtifact(projectId, p.firmware_artifact_id)).artifact : null);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -35,15 +49,15 @@ export function ProjectWorkspace({ projectId }: Props) {
     refresh();
   }, [refresh]);
 
-  // A finished job may have created artifacts, so reload the list.
   const jobs = useProjectJobs(projectId, () => {
     void refresh();
+    setVersion((v) => v + 1);
   });
 
   if (error) return <MessageStrip tone="error">{error}</MessageStrip>;
   if (!project) return <p>Loading project…</p>;
 
-  const firmware = artifacts.find((a) => a.id === project.firmware_artifact_id) ?? null;
+  const discovering = jobs.some((j) => j.tool === 'discover-firmware' && (j.status === 'queued' || j.status === 'running'));
 
   return (
     <div className="fp-stack">
@@ -51,37 +65,82 @@ export function ProjectWorkspace({ projectId }: Props) {
         <p>Created {formatTime(project.created_at)}</p>
       </Card>
 
-      {firmware ? (
-        <FirmwareSummary firmware={firmware} />
+      {!firmware ? (
+        <>
+          <Card title="Upload firmware" subtitle="The original image is stored read-only and is never modified.">
+            <FileUploader
+              label="Firmware image"
+              multiple={false}
+              maxFileSize={512 * 1024 * 1024}
+              upload={(file: File, context: UploadContext) => uploadFirmware(projectId, file, context).then(() => refresh())}
+            />
+          </Card>
+          <JobsPanel jobs={jobs} />
+        </>
       ) : (
-        <Card title="Upload firmware" subtitle="The original image is stored read-only and is never modified.">
-          <FileUploader
-            label="Firmware image"
-            multiple={false}
-            maxFileSize={512 * 1024 * 1024}
-            upload={(file: File, context: UploadContext) =>
-              uploadFirmware(projectId, file, context).then(() => refresh())
-            }
-          />
-        </Card>
+        <Tabs value={tab} onValueChange={setTab} activation="manual">
+          <TabList aria-label="Project views">
+            <Tab value="overview">Overview</Tab>
+            <Tab value="structure">Structure</Tab>
+            <Tab value="files" count={firmware.details.summary?.artifacts}>
+              Files
+            </Tab>
+            <Tab value="artifacts">Artifacts</Tab>
+          </TabList>
+          <TabPanel value="overview">
+            <div className="fp-stack">
+              <FirmwareSummary firmware={firmware} />
+              <DiscoveryControls projectId={projectId} firmware={firmware} running={discovering} />
+              <JobsPanel jobs={jobs} />
+            </div>
+          </TabPanel>
+          <TabPanel value="structure">
+            <StructureView projectId={projectId} firmware={firmware} version={version} />
+          </TabPanel>
+          <TabPanel value="files">
+            <FilesystemExplorer projectId={projectId} firmware={firmware} version={version} />
+          </TabPanel>
+          <TabPanel value="artifacts">
+            <ArtifactsTab projectId={projectId} version={version} />
+          </TabPanel>
+        </Tabs>
       )}
-
-      <JobsPanel jobs={jobs} />
-
-      <Card title="Artifacts" subtitle={`${artifacts.length} artifacts in this project`}>
-        <ArtifactTable artifacts={artifacts} />
-      </Card>
     </div>
   );
 }
 
 function FirmwareSummary({ firmware }: { firmware: Artifact }) {
+  const summary = firmware.details.summary;
+  const detected = firmware.details.detected ?? [];
+  const warnings = firmware.details.warnings ?? [];
   return (
     <Card title={firmware.name} subtitle="Firmware image">
       {firmware.hashes == null && <MessageStrip tone="information">Hashing is in progress. Digests appear when the job completes.</MessageStrip>}
       <dl className="fp-facts">
         <dt>Size</dt>
         <dd>{formatBytes(firmware.size)}</dd>
+        <dt>Detected</dt>
+        <dd>
+          {detected.length === 0 ? (
+            summary ? 'No known structures' : '—'
+          ) : (
+            <span className="fp-tags">
+              {detected.map((label) => (
+                <Badge key={label} tone="information">
+                  {label}
+                </Badge>
+              ))}
+            </span>
+          )}
+        </dd>
+        <dt>Architecture</dt>
+        <dd>{firmware.architecture ?? '—'}</dd>
+        <dt>Artifacts</dt>
+        <dd>
+          {summary
+            ? `${summary.artifacts.toLocaleString()} from ${summary.extractions.toLocaleString()} extractions (${formatBytes(summary.bytes_stored)} stored, depth limit ${summary.max_depth})`
+            : '—'}
+        </dd>
         <dt>MIME type</dt>
         <dd>{firmware.mime ?? '—'}</dd>
         <dt>Entropy</dt>
@@ -95,16 +154,69 @@ function FirmwareSummary({ firmware }: { firmware: Artifact }) {
         <dt>Analysis</dt>
         <dd>{firmware.analysis_status}</dd>
       </dl>
+      {warnings.length > 0 && (
+        <MessageStrip tone="warning">
+          Discovery stopped short in places: {warnings.slice(0, 3).join('; ')}
+          {warnings.length > 3 ? ` (and ${warnings.length - 3} more)` : ''}
+        </MessageStrip>
+      )}
+    </Card>
+  );
+}
+
+function DiscoveryControls({ projectId, firmware, running }: { projectId: string; firmware: Artifact; running: boolean }) {
+  const [depth, setDepth] = useState<number | null>(firmware.details.summary?.max_depth ?? DEFAULT_DEPTH);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tools, setTools] = useState<Tool[]>([]);
+
+  useEffect(() => {
+    api.listTools().then(setTools).catch(() => setTools([]));
+  }, []);
+
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.startDiscovery(projectId, depth ?? DEFAULT_DEPTH);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="Discovery" subtitle="Signature scan, structure detection and recursive extraction">
+      <div className="fp-stack">
+        <div className="fp-form-row">
+          <StepInput label="Maximum extraction depth" min={0} max={32} value={depth} onChange={setDepth} />
+          <Button variant="primary" onClick={run} loading={busy} disabled={running || firmware.hashes == null}>
+            {running ? 'Discovery running…' : firmware.details.summary ? 'Run discovery again' : 'Run discovery'}
+          </Button>
+        </div>
+        <p className="fp-hint">Running again replaces the earlier results. The original image is never modified.</p>
+        {error && <MessageStrip tone="error">{error}</MessageStrip>}
+        {tools.length > 0 && (
+          <ul className="fp-tools" aria-label="Analysis tools">
+            {tools.map((tool) => (
+              <li key={tool.id}>
+                <Badge tone={tool.installed ? 'success' : 'neutral'}>{tool.installed ? 'Installed' : 'Not found'}</Badge>{' '}
+                <strong>{tool.name}</strong>
+                {tool.version ? ` ${tool.version}` : ''}
+                {tool.note && !tool.installed ? <span className="fp-hint"> {tool.note}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Card>
   );
 }
 
 function JobsPanel({ jobs }: { jobs: Job[] }) {
   return (
-    <Card
-      title="Analysis jobs"
-      subtitle="Live progress over WebSocket"
-    >
+    <Card title="Analysis jobs" subtitle="Live progress over WebSocket">
       {jobs.length === 0 ? (
         <p>No jobs yet.</p>
       ) : (
@@ -122,6 +234,12 @@ function JobsPanel({ jobs }: { jobs: Job[] }) {
               />
               {job.output && <span>{job.output}</span>}
               {job.error && <MessageStrip tone="error">{job.error}</MessageStrip>}
+              {job.tool === 'discover-firmware' && job.logs.length > 1 && (
+                <details>
+                  <summary>Log ({job.logs.length} lines)</summary>
+                  <pre className="fp-log fp-mono">{job.logs.join('\n')}</pre>
+                </details>
+              )}
             </li>
           ))}
         </ul>
@@ -130,18 +248,57 @@ function JobsPanel({ jobs }: { jobs: Job[] }) {
   );
 }
 
-function ArtifactTable({ artifacts }: { artifacts: Artifact[] }) {
-  if (artifacts.length === 0) return <p>No artifacts yet. Upload firmware to start.</p>;
+const ARTIFACT_LIMIT = 1000;
+
+function ArtifactsTab({ projectId, version }: { projectId: string; version: number }) {
+  const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .listArtifacts(projectId, { limit: ARTIFACT_LIMIT })
+      .then((list) => live && setArtifacts(list))
+      .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [projectId, version]);
+
+  if (error) return <MessageStrip tone="error">{error}</MessageStrip>;
 
   const columns: TableColumn<Artifact>[] = [
-    { id: 'name', header: 'Name', rowHeader: true, accessor: 'name', sortable: true, cell: (a) => <span className="fp-mono">{a.name}</span> },
-    { id: 'kind', header: 'Type', accessor: 'kind', sortable: true },
-    { id: 'offset', header: 'Offset', cell: (a) => formatOffset(a.offset), accessor: 'offset', sortable: true },
-    { id: 'size', header: 'Size', cell: (a) => formatBytes(a.size), align: 'end' },
+    { id: 'path', header: 'Path', rowHeader: true, accessor: 'path', sortable: true, cell: (a) => <span className="fp-mono">{a.path}</span> },
+    { id: 'type', header: 'Type', accessor: 'file_type', sortable: true, cell: (a) => a.file_type ?? '—' },
+    { id: 'kind', header: 'Kind', accessor: 'kind', sortable: true },
+    { id: 'offset', header: 'Offset', accessor: 'offset', sortable: true, cell: (a) => formatOffset(a.offset) },
+    { id: 'size', header: 'Size', accessor: 'size', sortable: true, cell: (a) => formatBytes(a.size), align: 'end' },
+    { id: 'depth', header: 'Depth', accessor: 'depth', sortable: true },
     { id: 'arch', header: 'Architecture', cell: (a) => a.architecture ?? '—' },
-    { id: 'detection', header: 'Detected by', cell: (a) => a.detection ?? '—' },
-    { id: 'status', header: 'Status', accessor: 'analysis_status' },
+    { id: 'detection', header: 'Detected as', wrap: true, cell: (a) => a.detection ?? '—' },
   ];
 
-  return <Table columns={columns} data={artifacts} getRowId={(a) => a.id} caption="Artifacts" />;
+  return (
+    <Card
+      title="Artifacts"
+      subtitle={
+        artifacts == null
+          ? 'Loading…'
+          : artifacts.length >= ARTIFACT_LIMIT
+            ? `First ${ARTIFACT_LIMIT.toLocaleString()} artifacts. Use the Files tab to browse everything.`
+            : `${artifacts.length} artifacts in this project`
+      }
+    >
+      <Table
+        columns={columns}
+        data={artifacts ?? []}
+        loading={artifacts == null}
+        getRowId={(a) => a.id}
+        caption="Artifacts"
+        responsive="stack"
+        maxHeight={640}
+        virtualization={artifacts && artifacts.length > 200 ? { rowHeight: 40, height: 640 } : undefined}
+      />
+    </Card>
+  );
 }

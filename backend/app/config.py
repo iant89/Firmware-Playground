@@ -14,6 +14,21 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 512 * 1024 * 1024
     job_workers: int = 2
 
+    # Phase 2 discovery. Limits protect the host from hostile firmware (spec section 36).
+    auto_discovery: bool = True
+    signatures_dir: Path | None = None
+    discovery_max_depth: int = 8
+    discovery_max_artifacts: int = 20000
+    discovery_max_bytes: int = 2 * 1024 * 1024 * 1024
+    discovery_timeout_s: int = 1800
+    extractor_memory_bytes: int = 1024 * 1024 * 1024
+    extractor_cpu_s: int = 120
+    extractor_wall_s: int = 300
+    extractor_max_file_bytes: int = 512 * 1024 * 1024
+    binwalk_enabled: bool = True
+    binwalk_extract: bool = True
+    binwalk_path: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

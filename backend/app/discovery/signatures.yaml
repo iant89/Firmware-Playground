@@ -1,0 +1,65 @@
+# Built-in firmware signatures.
+#
+# Each entry matches `magic` (hex bytes) at `magic_offset` bytes into the structure,
+# then calls `parser` to validate the match and measure the structure. Custom
+# signatures use the same format: put *.yaml files in the directory named by
+# FP_SIGNATURES_DIR. A custom entry may name one of the built-in parsers, or leave
+# `parser` out to accept any magic match (reported with low confidence).
+#
+# Fields:
+#   name          unique id
+#   label         short human name, used in summaries ("SquashFS")
+#   category      executable | bootloader | kernel | firmware-header | device-tree |
+#                 filesystem | archive | compressed | marker
+#   format        extraction format id (see app/discovery/extractors.py); omit for none
+#   magic         hex bytes, spaces allowed
+#   magic_offset  where the magic sits inside the structure (default 0)
+#   parser        validator in app/discovery/parsers.py
+#   action        extract (run an extractor), scan (look inside for more signatures),
+#                 leaf (record only). Default: extract when `format` is set, else leaf.
+#   carve         false for markers that point at something without bounding it
+
+signatures:
+  - {name: elf, label: ELF, category: executable, magic: "7f 45 4c 46", parser: elf, action: leaf}
+  - {name: pe, label: PE executable, category: executable, magic: "4d 5a", parser: pe, action: leaf}
+  - {name: macho-32-le, label: Mach-O, category: executable, magic: "ce fa ed fe", parser: macho, action: leaf}
+  - {name: macho-64-le, label: Mach-O, category: executable, magic: "cf fa ed fe", parser: macho, action: leaf}
+  - {name: macho-32-be, label: Mach-O, category: executable, magic: "fe ed fa ce", parser: macho, action: leaf}
+  - {name: macho-64-be, label: Mach-O, category: executable, magic: "fe ed fa cf", parser: macho, action: leaf}
+
+  - {name: uimage, label: U-Boot uImage, category: bootloader, format: uimage, magic: "27 05 19 56", parser: uimage}
+  - {name: fdt, label: Device tree / FIT, category: device-tree, magic: "d0 0d fe ed", parser: fdt, action: scan}
+  - {name: trx, label: TRX firmware, category: firmware-header, format: trx, magic: "48 44 52 30", parser: trx}
+  - {name: zimage-le, label: Linux kernel, category: kernel, magic: "18 28 6f 01", magic_offset: 0x24, parser: zimage, action: scan}
+  - {name: zimage-be, label: Linux kernel, category: kernel, magic: "01 6f 28 18", magic_offset: 0x24, parser: zimage, action: scan}
+  - {name: linux-banner, label: Linux kernel, category: marker, magic: "4c 69 6e 75 78 20 76 65 72 73 69 6f 6e 20", parser: linux-banner, carve: false}
+  - {name: uboot-banner, label: U-Boot, category: marker, magic: "55 2d 42 6f 6f 74 20", parser: uboot-banner, carve: false}
+
+  - {name: squashfs-le, label: SquashFS, category: filesystem, format: squashfs, magic: "68 73 71 73", parser: squashfs}
+  - {name: squashfs-be, label: SquashFS, category: filesystem, format: squashfs, magic: "73 71 73 68", parser: squashfs}
+  - {name: cramfs-le, label: CramFS, category: filesystem, format: cramfs, magic: "45 3d cd 28", parser: cramfs}
+  - {name: cramfs-be, label: CramFS, category: filesystem, format: cramfs, magic: "28 cd 3d 45", parser: cramfs}
+  - {name: jffs2-le, label: JFFS2, category: filesystem, format: jffs2, magic: "85 19", parser: jffs2}
+  - {name: jffs2-be, label: JFFS2, category: filesystem, format: jffs2, magic: "19 85", parser: jffs2}
+  - {name: ext, label: ext2/3/4, category: filesystem, format: ext, magic: "53 ef", magic_offset: 0x438, parser: ext}
+  - {name: ubi, label: UBI, category: filesystem, format: ubi, magic: "55 42 49 23", parser: ubi}
+
+  - {name: tar, label: TAR, category: archive, format: tar, magic: "75 73 74 61 72", magic_offset: 257, parser: tar}
+  - {name: cpio-newc, label: CPIO, category: archive, format: cpio, magic: "30 37 30 37 30 31", parser: cpio}
+  - {name: cpio-newc-crc, label: CPIO, category: archive, format: cpio, magic: "30 37 30 37 30 32", parser: cpio}
+  - {name: cpio-odc, label: CPIO, category: archive, format: cpio, magic: "30 37 30 37 30 37", parser: cpio}
+  - {name: zip, label: ZIP, category: archive, format: zip, magic: "50 4b 03 04", parser: zip}
+  - {name: 7z, label: 7-Zip, category: archive, format: 7z, magic: "37 7a bc af 27 1c", parser: 7z}
+
+  - {name: gzip, label: GZIP, category: compressed, format: gzip, magic: "1f 8b 08", parser: gzip}
+  - {name: xz, label: XZ, category: compressed, format: xz, magic: "fd 37 7a 58 5a 00", parser: xz}
+  - {name: bzip2, label: BZIP2, category: compressed, format: bzip2, magic: "42 5a 68", parser: bzip2}
+  # LZMA "alone" headers have no real magic. These are the common property and
+  # dictionary-size combinations; the parser decompresses a probe to confirm.
+  - {name: lzma-8m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 80 00", parser: lzma}
+  - {name: lzma-16m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 00 01", parser: lzma}
+  - {name: lzma-32m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 00 02", parser: lzma}
+  - {name: lzma-4m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 40 00", parser: lzma}
+  - {name: lzma-2m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 20 00", parser: lzma}
+  - {name: lzma-1m, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 10 00", parser: lzma}
+  - {name: lzma-64k, label: LZMA, category: compressed, format: lzma, magic: "5d 00 00 01 00", parser: lzma}

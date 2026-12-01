@@ -103,3 +103,83 @@ body {
     transition: none;
   }
 }
+
+/* Phase 2: discovery views. */
+.fp-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fp-hint {
+  margin: 0;
+  opacity: 0.7;
+  font-size: 0.9em;
+}
+
+.fp-tools,
+.fp-relations {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.fp-relations li,
+.fp-tools li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fp-explorer {
+  min-height: 560px;
+}
+
+.fp-tree {
+  max-height: 75vh;
+  overflow: auto;
+  padding: 8px;
+}
+
+.fp-detail {
+  min-width: 0;
+  padding: 8px;
+}
+
+.fp-breadcrumbs {
+  overflow-wrap: anywhere;
+}
+
+.fp-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--eui-color-link);
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.fp-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.fp-preview {
+  margin: 0;
+  padding: 8px;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre;
+  font-size: 0.8em;
+}
+
+@media (max-width: 600px) {
+  .fp-preview {
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+}

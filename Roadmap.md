@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (PR #2 and PR #3 merged; Docker and migrations in progress).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery in review).
 
 ---
 
@@ -23,10 +23,10 @@ Last updated: 2026-12-01 (PR #2 and PR #3 merged; Docker and migrations in progr
 | FastAPI | Done | REST under `/api`, WebSocket under `/ws`. |
 | Project management | Partial | Create, list and get. Rename, edit and delete are not started. |
 | Firmware upload | Done | Raw body, streamed to disk, one firmware image per project, 413 above the size limit, 409 on a second image. |
-| Artifact storage | Partial | Artifact metadata in PostgreSQL. Original image in `data/projects/<id>/firmware/original.bin`, read-only. Derived artifact files do not exist yet (no extraction in Phase 1). |
+| Artifact storage | Done | Artifact metadata in PostgreSQL. Original image in `data/projects/<id>/firmware/original.bin`, read-only. Derived artifacts (Phase 2) are stored read-only by SHA-256 in `data/projects/<id>/artifacts/`. |
 | SHA-256 hashing | Done | Computed in one streaming pass with MD5, SHA-1, entropy and MIME sniffing. Runs as the `hash-firmware` job. |
 | Database | Done | PostgreSQL via SQLAlchemy 2 (async, asyncpg). Schema managed by Alembic; migrations run on startup. Migration tests check that the head matches the models. |
-| Basic job system | Partial | Jobs persist in PostgreSQL. Two in-process asyncio workers. Queued jobs are requeued after a restart, and running jobs are marked failed. Not yet: retries, priorities, cancellation, timeouts, resource limits, dependencies. |
+| Basic job system | Partial | Jobs persist in PostgreSQL. Two in-process asyncio workers, one handler per tool (`hash-firmware`, `discover-firmware`). Queued jobs are requeued after a restart, and running jobs are marked failed. Job parameters and live log lines are stored on the job. Not yet: retries, priorities, cancellation, job-level timeouts, dependencies. Extraction subprocesses do have resource limits (Phase 2). |
 | README with run steps | Done | Root `README.md`: prerequisites, setup, run commands, configuration, tests, API overview. |
 | Frontend unit tests | Done | Vitest with jsdom and Testing Library, in `frontend/src/__tests__/`. Run with `npm run test`. |
 | Docker and Compose | Partial | `docker-compose.yml` runs PostgreSQL, the API (`backend/Dockerfile`) and the web UI (`frontend/Dockerfile`, nginx proxying `/api` and `/ws`). Compose config validates. Images are not built in this environment (no Docker daemon here); see Open. |
@@ -63,14 +63,34 @@ Resolved:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Custom signature engine | Not started | Skipped from Phase 1 by spec v1.1. The earlier Rust-based scanner was removed with the Rust backend. |
-| Binwalk integration | Not started | |
-| Firmware structure detection | Not started | |
-| Recursive extraction | Not started | |
-| Filesystem explorer | Not started | |
-| Artifact model | Partial | Fields and `parent_id` exist. Relationship queries and child listing do not. |
-| Artifact relationships | Not started | |
+| Custom signature engine | Done | `backend/app/discovery/`. 37 built-in signatures in `signatures.yaml` cover every format in spec section 9: ELF, PE, Mach-O, U-Boot uImage, FIT and device trees, SquashFS (LE/BE), CramFS, JFFS2, ext2/3/4, UBI, CPIO (newc/odc), TAR, GZIP, XZ, LZMA, BZIP2, ZIP, 7-Zip, TRX, ARM zImage, plus Linux and U-Boot version strings. Every match is validated by a header parser (CRCs, length fields, a bounded decompression probe), and structures with a known size hide the matches inside them. Custom signatures load from `FP_SIGNATURES_DIR` (section 9 "externally configurable"); a bad file is logged and skipped. About 50 MB/s on random data. |
+| Binwalk integration | Done | `backend/app/tools/binwalk.py`. Optional: detected on `PATH` with its version. Its scan results are normalized into the same signature hits (shown with source `binwalk`), and filesystems only Binwalk finds become structures. It extracts formats with no native extractor (JFFS2, CramFS, ext, UBI, 7-Zip, SquashFS with lzo/lz4/zstd or v3). Binwalk 2 (text table) and 3 (JSON log) are both parsed. Tested against real Binwalk 2.3.3 and a scripted Binwalk 3 stand-in. Not in the Docker image unless built with `FP_WITH_BINWALK=true`. Without it, everything else works and `/api/tools` says it is missing. |
+| Firmware structure detection | Done | Hits become a layout of structures, padding (0x00/0xFF fill) and unknown data, stored on the firmware artifact and shown on the Structure tab. Summary of detected parts (for example "U-Boot uImage, SquashFS, Linux kernel") and a firmware architecture from ELF headers or the uImage header. |
+| Recursive extraction | Done | Breadth-first, depth configurable per run (default 8, max 32; `FP_DISCOVERY_MAX_DEPTH`). No infinite recursion: depth limit, content that repeats an ancestor is never expanded, identical content is expanded once. Each extraction records parent artifact, source offset, source size, tool, tool version, status (complete, partial, failed, unsupported) and generated artifacts (section 11). Extractors run in child processes with rlimits and timeouts; paths from archives never decide where bytes are written. |
+| Filesystem explorer | Done | Files tab: lazy-loading tree from the firmware through carved regions and filesystems to files, opened at the first filesystem. Details panel shows section 25 metadata, provenance, relationships and a 4 KiB preview (text for text types, hex for the rest). Section 12 also lists dedicated viewers (JSON, XML, HTML, images, SQLite, archives, ELF); those are not built yet, see below. |
+| Artifact model | Done | Artifacts now carry section 13 file type, virtual path, storage path, original offset and size, extracted size, depth, the extraction that produced them, architecture, detection and details. One migration (`8618c599e36e`) adds the columns and tables and moves existing firmware rows to the new path fields. |
+| Artifact relationships | Done | `artifact_relationships` table with `CONTAINS`, `EXTRACTED_FROM`, `DERIVED_FROM` (decompressed streams) and `REFERENCES` (symlinks and hardlinks resolved inside the same container). Listed per artifact and by `/api/projects/{id}/relationships`. The graph view itself is Phase 5. |
 
+Phase 2 checks:
+
+- Backend: 78 pytest tests (60 new). Signature engine (spec formats, CRC rejection, nested matches, random data, hostile headers, custom signatures), path cleaning, recursive extraction (the full router image, provenance, content-addressed read-only storage, path traversal, symlinks, depth limit, duplicates and ancestor loops, decompression bomb, byte and artifact budgets, corrupt SquashFS, memory limit and timeout in the sandbox), Binwalk (missing, scripted v3, real 2.3.3, v2 parsing), the API (automatic discovery, tree, content headers and limits, provenance, relationships, re-run, validation, tools) and the data migration.
+- Frontend: 26 Vitest tests (10 new), including a check that a hostile HTML file previews as text and never renders.
+- End-to-end browser run against the real API with Binwalk 2.3.3 installed: upload a synthetic router image (uImage kernel plus SquashFS root), watch discovery finish, browse to `/bin/busybox` and see its MIPS architecture and provenance. No console errors. No horizontal scroll at phone width.
+- The pinned `requirements.txt` installs into a clean venv and runs discovery from a copy of the files the Dockerfile copies.
+
+Open for Phase 2 (needs Ian locally):
+
+- `docker compose up --build`, then upload a real vendor image and check the Files tab. Not run here (no Docker daemon). Try once with `FP_WITH_BINWALK=true` too; the Debian Binwalk package in the image was not built here.
+- Real-world firmware. Tests use synthetic images built in `backend/tests/firmware_builder.py` and two small fixtures (`rootfs.squashfs`, `small.jffs2`, made by `backend/tests/make_fixtures.py`). No vendor images were tried.
+- Binwalk 3 was only tested with a scripted stand-in that mimics its JSON log and output layout.
+
+Not done in Phase 2, and why:
+
+- **Dedicated file viewers** (JSON, XML, HTML, images, SQLite, archive listings): Partial. Text and hex previews only. The full hex viewer is a Phase 3 item; the others fit best with it.
+- **Native CramFS, JFFS2, ext, UBI and 7-Zip extraction**: Skipped for now. Detected natively, extracted through Binwalk when installed. Writing safe parsers for each is a large job; Binwalk already wraps proven tools.
+- **FIT image contents**: Skipped. FIT images and device trees are detected and scanned for embedded payloads, but their nodes are not parsed into artifacts yet.
+- **Tool containers and network isolation** (spec sections 35 and 36): Partial. Extractors run in separate processes with kernel resource limits and a scrubbed environment, and the API container runs as non-root with no capabilities and `no-new-privileges`. Per-tool containers and blocking network access for tools are not done; they need a container runtime the API can drive.
+- **Discovery cancellation**: Not started, with the rest of the job system's cancellation work.
 ## Phase 3: Binary Analysis
 
 | Item | Status | Notes |
@@ -142,7 +162,9 @@ Resolved:
 ## Skipped and changed decisions
 
 - **Rust backend removed.** The first Phase 1 draft used Rust (axum). Spec v1.1 moved the backend to Python and FastAPI and makes Rust an optional later step in Phase 8. The Rust crates were deleted from this branch.
-- **Signature scanner moved to Phase 2.** Spec v1.1 Phase 1 does not include it. The Rust version was removed with the Rust backend.
-- **Rescan endpoint removed.** It depended on the signature scanner, which is now in Phase 2. It comes back with that work.
+- **Signature scanner moved to Phase 2.** Spec v1.1 Phase 1 does not include it. The Rust version was removed with the Rust backend; Phase 2 rebuilt it in Python.
+- **Rescan endpoint.** Removed in Phase 1 with the old scanner. Phase 2 brings it back as `POST /api/projects/{id}/discovery`.
+- **`artifacts.path` changed meaning in Phase 2.** It is now the virtual path (`/router.bin`, `/usr/sbin/httpd`), as spec section 25 describes. The on-disk location moved to `storage_path`; the migration converts existing rows.
+- **SquashFS through PySquashfsImage (LGPL, pure Python).** Chosen over calling `unsquashfs` so the common case needs no external tool. It runs in the sandboxed extractor process like every other extractor.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
-- **Ghidra, Binwalk, YARA, QEMU and other external tools.** None are installed or wired up yet. Their phases come later, so nothing has been skipped there.
+- **Ghidra, YARA, QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. Binwalk is wired up as an optional provider in Phase 2.

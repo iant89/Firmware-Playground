@@ -69,7 +69,9 @@ def test_upload_hashes_and_job_completes(client: TestClient, sample_image: bytes
     assert client.get(f"/api/projects/{project_id}").json()["firmware_artifact_id"] == firmware["id"]
 
     jobs = client.get(f"/api/projects/{project_id}/jobs").json()
-    assert [j["id"] for j in jobs] == [job["id"]]
+    # Hashing queues firmware discovery automatically.
+    assert {j["tool"] for j in jobs} == {"hash-firmware", "discover-firmware"}
+    assert job["id"] in [j["id"] for j in jobs]
 
 
 def test_stored_original_is_read_only_and_unchanged(client: TestClient, sample_image: bytes, settings) -> None:
