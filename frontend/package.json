@@ -13,7 +13,7 @@
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
-    "@enterprise-ui/react": "file:.vendor/enterprise-ui-react-0.1.0.tgz",
+    "@enterprise-ui/react": "file:vendor/enterprise-ui-react-0.1.0.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

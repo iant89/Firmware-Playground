@@ -9,7 +9,7 @@ Status: Phase 1 (foundation). See [`Roadmap.md`](Roadmap.md) for what is built a
 ```
 backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds
 frontend/     React + TypeScript UI on ENTERPRISE-UI
-scripts/      vendor-enterprise-ui.sh builds the ENTERPRISE-UI tarball the frontend needs
+scripts/      vendor-enterprise-ui.sh rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
 assets/brand/ brand kit (icons, favicons, splash). Web copies live in frontend/public/
 docs/         design specification and visual identity prompt
 ```
@@ -19,7 +19,6 @@ docs/         design specification and visual identity prompt
 - Python 3.12 or newer
 - Node.js 22.12 or newer, and npm
 - PostgreSQL 14 or newer, running locally
-- git (the vendoring script clones ENTERPRISE-UI from GitHub)
 
 ## Quick start
 
@@ -32,15 +31,17 @@ createdb fp_test    # test database (used by pytest)
 
 The default connection is `postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/fp_dev`. Override it with `FP_DATABASE_URL`.
 
-### 2. Build the ENTERPRISE-UI package
+### 2. ENTERPRISE-UI
 
-ENTERPRISE-UI is not on npm, so the frontend depends on a tarball built from a pinned commit. Run this once, and again when the pinned commit changes:
+ENTERPRISE-UI is not on npm. The frontend depends on the tarball committed at `frontend/vendor/enterprise-ui-react-0.1.0.tgz`, so nothing needs to be built for a normal setup.
+
+To rebuild that tarball from a pinned ENTERPRISE-UI commit (needs git and network access), run:
 
 ```bash
 ./scripts/vendor-enterprise-ui.sh
 ```
 
-It writes `frontend/.vendor/enterprise-ui-react-0.1.0.tgz`.
+Commit the new tarball when it changes.
 
 ### 3. Start the backend
 
@@ -51,7 +52,7 @@ python3 -m venv .venv
 .venv/bin/uvicorn app.main:create_app --factory --port 8080
 ```
 
-The API is then at `http://127.0.0.1:8080/api`, and the health check is `/api/health`. Tables are created on startup.
+The API is then at `http://127.0.0.1:8080/api`, and the health check is `/api/health`. The schema is brought up to date with Alembic migrations on every startup, so a fresh database needs no manual step.
 
 ### 4. Start the frontend
 
@@ -77,6 +78,30 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_JOB_WORKERS` | `2` | Concurrent job workers |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
+
+## Docker
+
+The Compose file runs the whole stack (PostgreSQL, API and web UI). The web image uses the committed ENTERPRISE-UI tarball, so no host preparation is needed:
+
+```bash
+docker compose up --build
+```
+
+Then open `http://localhost:8080`. Project data is kept in the `fpdata` volume and the database in `pgdata`. Set `FP_POSTGRES_PASSWORD` to change the database password.
+
+The web container serves the built UI with nginx and proxies `/api` and `/ws` to the API.
+
+## Database migrations
+
+The schema is managed by Alembic (`backend/migrations/`). Migrations run on app startup.
+
+To change the models, generate a revision from the `backend/` directory and review it before committing:
+
+```bash
+.venv/bin/alembic revision --autogenerate -m "describe the change"
+```
+
+Autogenerate needs an empty or current database. The `test_migrations.py` tests fail if the models and the migrations drift apart.
 
 ## Tests
 

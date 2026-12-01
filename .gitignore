@@ -1,7 +1,7 @@
 /data
 node_modules
 frontend/dist
-frontend/.vendor
+frontend/.vendor-build
 *.part
 
 # Python
@@ -9,3 +9,5 @@ frontend/.vendor
 __pycache__/
 .pytest_cache/
 *.egg-info/
+frontend/.vendor
+frontend/.vendor-build
