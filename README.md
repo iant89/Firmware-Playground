@@ -110,6 +110,8 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_GHIDRA_MAX_OUTPUT_BYTES` | `268435456` (256 MiB) | Largest export Ghidra may write |
 | `FP_GHIDRA_AUTO` | `false` | Run Ghidra automatically on ELF executables after discovery (slow) |
 | `FP_GHIDRA_AUTO_MAX` | `25` | Most files the automatic plan sends to Ghidra |
+| `FP_COMPARE_MAX_BINARIES` | `50` | Most modified ELF files a comparison diffs by function automatically; the rest run when opened |
+| `FP_COMPARE_MAX_FILE_BYTES` | `1073741824` (1 GiB) | Largest file the binary diff will read |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -215,6 +217,17 @@ npm run build
 | `GET /api/projects/{id}/yara/matches?download=true` | All YARA matches in the project, as JSON |
 | `GET /api/projects/{id}/search?q=&kind=&limit=` | Global search over artifacts, paths, strings, URLs, IPs, symbols, functions, decompiled code, config values, web endpoints, findings and YARA rules, grouped by kind |
 | `GET /api/projects/{id}/graph?focus=&limit=` | Artifact graph: an overview, or one artifact with its neighbours, relationships, YARA rules and functions |
+| `GET`, `POST /api/comparisons` | List comparisons, or start one (`{"base_project_id": "...", "target_project_id": "...", "name": "..."}`) |
+| `GET`, `DELETE /api/comparisons/{cid}` | One comparison (with `stale` when either project has newer results), or remove it |
+| `POST /api/comparisons/{cid}/run` | Run again (`{"force": true}` recomputes instead of reusing a stored result) |
+| `GET /api/comparisons/{cid}/overview` | Metrics, image hashes, layout changes and reproducibility details |
+| `GET /api/comparisons/{cid}/files?status=&q=&type=&offset=&limit=` | Changed files with their status (added, removed, modified, moved, metadata; `unchanged` on request) |
+| `GET /api/comparisons/{cid}/regions` | Changed regions of the two images |
+| `GET /api/comparisons/{cid}/functions` and `/functions/diff?a=&b=&status=&q=` | Function diff summary per binary, and one binary's functions |
+| `GET /api/comparisons/{cid}/strings?change=added\|removed` | Strings added or removed in the image |
+| `GET /api/comparisons/{cid}/analysis` | Config, ELF and web changes |
+| `GET /api/comparisons/{cid}/findings?change=new\|resolved&severity=` | New and resolved findings |
+| `POST /api/comparisons/{cid}/pairs`, `GET /api/comparisons/{cid}/pairs/{a_id}/{b_id}` | Diff one pair of files (binary, text and function diff) on demand, and read the result |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -286,6 +299,17 @@ YARA is optional. Without `yara-python`, the YARA analyzer reports itself as una
 Every finding has a severity (information, notice, warning or critical), a source analyzer and the artifact it belongs to, with a location (offset, line, address or endpoint) that opens the right viewer. Findings and search entries are rebuilt whenever an analyzer saves a result, so re-running an analyzer replaces its old findings.
 
 The project workspace has Findings, Search, Graph, Config & web and YARA tabs. The graph zooms, pans and filters by relationship, finds nodes, shows each node's relationships, and opens artifacts, functions and rules.
+
+## Comparison
+
+Phase 6 compares two firmware versions (spec section 23). Pick the older project as the base and the newer one as the target on the Compare page, or use "Compare with another version" on a project. A `compare-firmware` job then builds:
+
+- a **filesystem diff**: containers are matched by name, files by path, and moves by SHA-256. Each file is added, removed, modified, moved, metadata-only or unchanged.
+- a **binary diff** of the two images and of any modified file: content-defined chunking finds equal, inserted, deleted and replaced regions, with a region map and side-by-side hex.
+- a **function diff** of modified ELF files from the Capstone results (Ghidra when both sides have it). Functions are matched by name, hashes with addresses masked, instruction similarity and the call graph, so stripped binaries match too.
+- an **analysis comparison** of hashes, layout, strings, configuration values, ELF security flags, imports, exports and libraries, web endpoints and findings.
+
+The diff steps run in the analysis sandbox and are cached like analyzers. A comparison is stored by its inputs (both artifact trees, the analysis results it used and the engine version), so running it again with nothing changed reuses the result. It is marked out of date when either project gets new results.
 
 ## Storage
 

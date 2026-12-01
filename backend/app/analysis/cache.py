@@ -54,6 +54,15 @@ class AnalysisCache:
         os.replace(tmp, target)
         return digest
 
+    def drop(self, key: str) -> None:
+        """Removes one entry (a forced re-run replaces its result). Reads that already hold it keep their copy."""
+        with self._lock:
+            self._memory.pop(key, None)
+        target = self.path(key)
+        if target.exists():
+            target.chmod(stat.S_IRUSR | stat.S_IWUSR)
+            target.unlink(missing_ok=True)
+
     def get(self, key: str) -> dict[str, Any] | None:
         with self._lock:
             if key in self._memory:

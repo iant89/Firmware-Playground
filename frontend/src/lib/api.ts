@@ -197,7 +197,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...init?.headers },
@@ -221,7 +221,7 @@ export function errorMessage(body: unknown): string | null {
   return typeof error === 'string' ? error : null;
 }
 
-function query(params: Record<string, string | number | readonly (string | number)[] | undefined>): string {
+export function query(params: Record<string, string | number | readonly (string | number)[] | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (Array.isArray(value)) for (const item of value) search.append(key, String(item));

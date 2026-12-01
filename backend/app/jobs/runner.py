@@ -99,6 +99,8 @@ class JobRunner:
         self._tasks: list[asyncio.Task[None]] = []
         self.handlers: dict[str, Handler] = {HASH_TOOL: self._hash}
         self.after_hash: Callable[[str, str], Awaitable[None]] | None = None
+        # Tools whose failure says nothing about their artifact (a comparison runs on the target firmware but is not its analysis).
+        self.keep_artifact_status: set[str] = set()
         # Called with (project_id, artifact_id) after a job of the given tool completes successfully.
         self.after_complete: dict[str, list[Callable[[str, str], Awaitable[None]]]] = {}
 
@@ -203,7 +205,8 @@ class JobRunner:
             output = await handler(context, artifact)
         except JobFailed as exc:
             await self._cancel(ticker)
-            await self._finish(job_id, ok=False, error=str(exc), output=None, artifact_id=artifact.id, logs=context.logs)
+            failed_artifact = None if context.tool in self.keep_artifact_status else artifact.id
+            await self._finish(job_id, ok=False, error=str(exc), output=None, artifact_id=failed_artifact, logs=context.logs)
             return
         except Exception:
             await self._cancel(ticker)

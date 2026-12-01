@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     ghidra_auto: bool = False
     ghidra_auto_max: int = 25
 
+    # Phase 6 comparison. Diffs that read firmware bytes run in the analysis sandbox with the limits above.
+    # Modified executables whose functions are compared automatically, per comparison (more can be diffed on demand).
+    compare_max_binaries: int = 50
+    # Largest file the binary diff accepts, per side.
+    compare_max_file_bytes: int = 1024 * 1024 * 1024
+
 
 @lru_cache
 def get_settings() -> Settings:
