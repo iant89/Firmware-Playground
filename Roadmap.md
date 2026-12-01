@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 in progress, not yet merged).
+Last updated: 2026-12-01 (Phase 1 follow-up in progress; PR #2 merged).
 
 ---
 
@@ -27,24 +27,29 @@ Last updated: 2026-12-01 (Phase 1 in progress, not yet merged).
 | SHA-256 hashing | Done | Computed in one streaming pass with MD5, SHA-1, entropy and MIME sniffing. Runs as the `hash-firmware` job. |
 | Database | Partial | PostgreSQL via SQLAlchemy 2 (async, asyncpg). Tables are created on startup with `create_all`. Alembic migrations are not set up yet, so a schema change needs a reset until they are. |
 | Basic job system | Partial | Jobs persist in PostgreSQL. Two in-process asyncio workers. Queued jobs are requeued after a restart, and running jobs are marked failed. Not yet: retries, priorities, cancellation, timeouts, resource limits, dependencies. |
+| README with run steps | Done | Root `README.md`: prerequisites, setup, run commands, configuration, tests, API overview. |
+| Frontend unit tests | Done | Vitest with jsdom and Testing Library, in `frontend/src/__tests__/`. Run with `npm run test`. |
 | WebSocket progress | Done | `/ws/projects/{id}` streams every job update for a project. `/ws/jobs/{id}` streams one job, starting with its current state. Progress is published at 4 Hz at most. |
 | Brand assets | Done | Full kit kept in `assets/brand/` (masters, `.ico`, `.icns`, PNG sizes, favicons, manifest, 4K and 1080p splash). Web-facing files are copied into `frontend/public/`. |
 | Favicons and web manifest | Done | Linked from `frontend/index.html`. `site.webmanifest` served from the site root. |
 | Sidebar branding | Done | Icon shown in the application header. |
 | Loading splash | Done | Shown at startup for at least 1.2 s, until the first API call returns, then fades out. Uses the 1080p image, with 4K offered through `srcset`. |
 
-Phase 1 checks so far:
+Phase 1 checks:
 
 - Backend: 15 pytest tests against PostgreSQL 16 (upload, hashing against `hashlib`, size and empty-body rejection, second-upload conflict, read-only original, WebSocket feeds, restart persistence, hashing unit tests).
-- Frontend: typecheck and production build pass. An end-to-end browser run creates a project, uploads a firmware image and shows the SHA-256 that matches a local hash. Mobile layout has no horizontal scroll.
+- Frontend: 16 Vitest tests (formatting helpers, API client error handling, splash timing, job feed merge and reconnect). Typecheck and production build pass.
+- End-to-end browser run: create a project, upload a firmware image, and see a SHA-256 that matches a local hash. Mobile layout has no horizontal scroll.
 
 Open for Phase 1:
 
-- Progress bar: the screenshot showed the bar fill narrower than its 100% label. Under investigation.
-- Splash image is served from `public/` and is not part of the JS bundle. The 4K file is about 3 MB, so check page weight before wider use.
 - Docker or compose file for PostgreSQL and the API. Not started.
-- Frontend unit tests. None yet.
 - Alembic migrations. Deferred, see Skipped below.
+- Splash image is served from `public/` and is not part of the JS bundle. The 4K file is about 3 MB, so check page weight before wider use.
+
+Resolved:
+
+- Progress bar fill. One screenshot showed the fill at about 40% beside a 100% label. The fill animates its width (`--eui-duration-slow`), and that screenshot was taken during the animation. A steady-state browser check reads 100% both as set and as rendered. No code change was needed.
 
 ---
 
