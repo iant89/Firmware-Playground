@@ -49,7 +49,7 @@ Verified for the Docker path:
 
 Open for Phase 1:
 
-- Build the two images with `docker compose up --build` and check the stack end to end. No Docker daemon is available in the development container, so this has not been run.
+- Build the two images with `docker compose up --build` and check the stack end to end. No Docker daemon is available in the development container, so this has not been run. The web image now clones ENTERPRISE-UI at its pinned commit during the build, so no host step is needed.
 - Splash image is served from `public/` and is not part of the JS bundle. The 4K file is about 3 MB, so check page weight before wider use.
 
 Resolved:

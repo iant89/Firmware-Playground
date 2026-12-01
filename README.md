@@ -80,10 +80,9 @@ The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to 
 
 ## Docker
 
-The Compose file runs the whole stack (PostgreSQL, API and web UI):
+The Compose file runs the whole stack (PostgreSQL, API and web UI). The web image clones ENTERPRISE-UI at its pinned commit during the build, so no host preparation is needed:
 
 ```bash
-./scripts/vendor-enterprise-ui.sh   # on the host, once: the frontend image needs the tarball
 docker compose up --build
 ```
 

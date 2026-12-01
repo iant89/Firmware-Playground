@@ -1,9 +1,6 @@
 # Runs the whole Phase 1 stack: PostgreSQL, the API and the web UI.
 #
-# Before the first build, create the ENTERPRISE-UI tarball on the host:
-#   ./scripts/vendor-enterprise-ui.sh
-#
-# Then:
+# Start the stack:
 #   docker compose up --build
 # and open http://localhost:8080
 #
