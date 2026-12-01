@@ -20,6 +20,9 @@ import { formatBytes, formatOffset, formatTime } from '../lib/format';
 import { useProjectJobs } from '../lib/useJobs';
 import { FilesystemExplorer } from '../discovery/FilesystemExplorer';
 import { StructureView } from '../discovery/StructureView';
+import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
+import { BinariesView } from '../analysis/BinariesView';
+import { AnalysisProvider } from '../analysis/useAnalysis';
 
 interface Props {
   projectId: string;
@@ -32,8 +35,11 @@ export function ProjectWorkspace({ projectId }: Props) {
   const [firmware, setFirmware] = useState<Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState('overview');
-  // Bumped when a job finishes, so views that cache discovery results reload.
+  // Bumped when hashing or discovery finishes, so views that cache discovery results reload.
   const [version, setVersion] = useState(0);
+  // Bumped when an analysis job finishes, so analysis views reload without resetting the file tree.
+  const [analysisVersion, setAnalysisVersion] = useState(0);
+  const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,10 +55,16 @@ export function ProjectWorkspace({ projectId }: Props) {
     refresh();
   }, [refresh]);
 
-  const jobs = useProjectJobs(projectId, () => {
+  const jobs = useProjectJobs(projectId, (job) => {
     void refresh();
-    setVersion((v) => v + 1);
+    if (job.tool.startsWith('analyze-')) setAnalysisVersion((v) => v + 1);
+    else setVersion((v) => v + 1);
   });
+
+  const openInFiles = useCallback((artifactId: string) => {
+    setFocus({ id: artifactId, nonce: Date.now() });
+    setTab('files');
+  }, []);
 
   if (error) return <MessageStrip tone="error">{error}</MessageStrip>;
   if (!project) return <p>Loading project…</p>;
@@ -60,6 +72,7 @@ export function ProjectWorkspace({ projectId }: Props) {
   const discovering = jobs.some((j) => j.tool === 'discover-firmware' && (j.status === 'queued' || j.status === 'running'));
 
   return (
+    <AnalysisProvider jobs={jobs} version={analysisVersion}>
     <div className="fp-stack">
       <Card title={project.name} subtitle={project.description || 'Firmware project'}>
         <p>Created {formatTime(project.created_at)}</p>
@@ -85,6 +98,8 @@ export function ProjectWorkspace({ projectId }: Props) {
             <Tab value="files" count={firmware.details.summary?.artifacts}>
               Files
             </Tab>
+            <Tab value="binary">Binary analysis</Tab>
+            <Tab value="binaries">Binaries</Tab>
             <Tab value="artifacts">Artifacts</Tab>
           </TabList>
           <TabPanel value="overview">
@@ -98,7 +113,21 @@ export function ProjectWorkspace({ projectId }: Props) {
             <StructureView projectId={projectId} firmware={firmware} version={version} />
           </TabPanel>
           <TabPanel value="files">
-            <FilesystemExplorer projectId={projectId} firmware={firmware} version={version} />
+            <FilesystemExplorer projectId={projectId} firmware={firmware} version={version} focus={focus} />
+          </TabPanel>
+          <TabPanel value="binary">
+            {tab === 'binary' && (
+              <ArtifactAnalysis
+                projectId={projectId}
+                artifact={firmware}
+                detailsLabel="Summary"
+                onOpenArtifact={openInFiles}
+                details={<FirmwareSummary firmware={firmware} />}
+              />
+            )}
+          </TabPanel>
+          <TabPanel value="binaries">
+            {tab === 'binaries' && <BinariesView projectId={projectId} onOpen={openInFiles} />}
           </TabPanel>
           <TabPanel value="artifacts">
             <ArtifactsTab projectId={projectId} version={version} />
@@ -106,6 +135,7 @@ export function ProjectWorkspace({ projectId }: Props) {
         </Tabs>
       )}
     </div>
+    </AnalysisProvider>
   );
 }
 
@@ -234,7 +264,7 @@ function JobsPanel({ jobs }: { jobs: Job[] }) {
               />
               {job.output && <span>{job.output}</span>}
               {job.error && <MessageStrip tone="error">{job.error}</MessageStrip>}
-              {job.tool === 'discover-firmware' && job.logs.length > 1 && (
+              {(job.tool === 'discover-firmware' || job.tool.startsWith('analyze-')) && job.logs.length > 1 && (
                 <details>
                   <summary>Log ({job.logs.length} lines)</summary>
                   <pre className="fp-log fp-mono">{job.logs.join('\n')}</pre>

@@ -327,3 +327,301 @@ function safeJson(text: string): unknown {
     return null;
   }
 }
+
+// --- Phase 3: binary analysis -------------------------------------------------------------
+
+export interface AnalyzerConfigField {
+  name: string;
+  kind: 'int' | 'choice-list' | string;
+  default: unknown;
+  minimum: number | null;
+  maximum: number | null;
+  choices: string[];
+  description: string;
+}
+
+export interface Analyzer {
+  name: string;
+  title: string;
+  version: string;
+  description: string;
+  supports: string[] | null;
+  produces: string[];
+  tool_version: string;
+  available: boolean;
+  automatic: string;
+  config: AnalyzerConfigField[];
+}
+
+export interface AnalysisResult {
+  id: string;
+  artifact_id: string;
+  job_id: string | null;
+  analyzer: string;
+  analyzer_version: string;
+  tool: string;
+  tool_version: string;
+  config: Record<string, unknown>;
+  input_sha256: string;
+  cache_key: string;
+  status: 'complete' | 'failed' | string;
+  error: string | null;
+  exit_code: number | null;
+  output_hash: string | null;
+  cached: boolean;
+  started_at: number;
+  ended_at: number;
+  summary: Record<string, unknown>;
+  stale: boolean;
+}
+
+export interface ArtifactAnalysis {
+  applicable: Analyzer[];
+  results: AnalysisResult[];
+}
+
+export interface AnalysisDetail<T> {
+  result: AnalysisResult;
+  data: T | null;
+}
+
+export interface EntropyRegion {
+  offset: number;
+  size: number;
+  class: 'empty' | 'low' | 'code' | 'high' | 'random' | string;
+  mean: number;
+  max: number;
+}
+
+export interface EntropyData {
+  size: number;
+  window: number;
+  requested_window: number;
+  overall: number;
+  points: number[];
+  regions: EntropyRegion[];
+  classes: string[];
+  stats: { min: number; max: number; mean: number; high_fraction: number };
+}
+
+export interface Finding {
+  category: string;
+  title: string;
+  severity: 'warning' | 'information' | string;
+  value: string;
+  offset: number;
+  count: number;
+}
+
+export interface StringsData {
+  size: number;
+  min_length: number;
+  total: number;
+  stored: number;
+  truncated: boolean;
+  counts: Record<string, number>;
+  encodings: Record<string, number>;
+  category_labels: Record<string, string>;
+  findings: Finding[];
+}
+
+export interface ExtractedString {
+  offset: number;
+  encoding: string;
+  length: number;
+  size: number;
+  value: string;
+  categories: string[];
+  section: string | null;
+}
+
+export interface StringsPage {
+  total: number;
+  stored: number;
+  truncated: boolean;
+  matched: number;
+  offset: number;
+  items: ExtractedString[];
+  counts: Record<string, number>;
+  encodings: Record<string, number>;
+  category_labels: Record<string, string>;
+  min_length: number;
+}
+
+export interface ElfSymbol {
+  name: string;
+  raw_name?: string;
+  type: string;
+  binding: string;
+  visibility: string;
+  value: string;
+  size: number;
+  section: string;
+  version?: string;
+}
+
+export interface ElfData {
+  format: 'ELF';
+  parser: string;
+  architecture: string;
+  machine: string;
+  bits: number;
+  endianness: 'little' | 'big';
+  type: string;
+  kind?: string;
+  entry_point: string;
+  abi: { name?: string; os_abi: string; abi_version: number; flags: string; float?: string; isa?: string; [key: string]: unknown };
+  interpreter?: string | null;
+  soname?: string | null;
+  rpath?: string | null;
+  runpath?: string | null;
+  build_id?: string | null;
+  stripped: boolean;
+  has_debug_info: boolean;
+  dependencies: string[];
+  imports: { name: string; version?: string }[];
+  exports: { name: string; type: string; address: string; size: number }[];
+  sections: { index: number; name: string; type?: string; flags?: string[]; address?: string; offset?: number; size?: number; entropy?: number | null }[];
+  segments: { index: number; type: string; flags: string; offset: number; address: string; file_size: number; memory_size: number; alignment: number }[];
+  symbols: ElfSymbol[];
+  dynamic_symbols: ElfSymbol[];
+  relocations: { offset: string; type: string; symbol: string | null; addend: number; purpose: string | null }[];
+  dynamic: { tag: string; value: string; text?: string }[];
+  notes?: { name: string; type: string; size: number }[];
+  security: { nx?: boolean | null; pie?: boolean; relro?: string; canary?: boolean; fortify?: boolean; rpath?: string | null; runpath?: string | null };
+  counts: Record<string, number>;
+  truncated?: Record<string, boolean>;
+  warnings: string[];
+  cross_check: Record<string, boolean>;
+}
+
+export interface ArchitectureGuess {
+  architecture: string | null;
+  endianness: string | null;
+  bits: number | null;
+  method: string;
+  confidence: 'high' | 'medium' | 'low' | 'none' | string;
+  note?: string;
+  candidates: { architecture: string; score: number; matches: number }[];
+}
+
+export interface MetadataData {
+  size: number;
+  magic: string;
+  identified: { signature?: string; label?: string; category?: string; description?: string; size?: number | null; error?: string } | null;
+  architecture: ArchitectureGuess;
+  bytes: { entropy: number; zero_fraction: number; ff_fraction: number; printable_fraction: number; distinct_bytes: number };
+  image?: { format: string; width?: number; height?: number; [key: string]: unknown };
+  sqlite?: { page_size: number; pages: number; text_encoding: string; sqlite_version: string };
+  pe?: { machine: string; timestamp: number; subsystem: string; sections: string[]; imports: string[]; entry_point: string };
+}
+
+export type SqliteCell = null | number | string | { blob: number; hex: string; base64: string };
+
+export interface SqliteData {
+  objects: { type: string; name: string; table: string; sql: string }[];
+  tables: {
+    name: string;
+    sql: string;
+    columns?: { name: string; type: string; not_null: boolean; primary_key: boolean }[];
+    row_count?: number;
+    rows?: SqliteCell[][];
+    rows_truncated?: boolean;
+    error?: string;
+  }[];
+  tables_truncated: boolean;
+  max_rows: number;
+  integrity: string[] | null;
+  sqlite_library: string;
+}
+
+export interface SearchResult {
+  pattern_hex: string;
+  matches: number[];
+  truncated: boolean;
+  next_start: number | null;
+}
+
+export type SearchMode = 'hex' | 'text' | 'text-i' | 'utf16';
+
+export interface Boundary {
+  offset: number;
+  size: number;
+  label: string;
+  kind: string;
+  source: 'layout' | 'artifact' | 'elf' | string;
+  artifact_id?: string | null;
+}
+
+export type AnnotationColor = 'neutral' | 'information' | 'success' | 'warning' | 'error';
+
+export interface Annotation {
+  id: string;
+  artifact_id: string;
+  kind: 'bookmark' | 'annotation';
+  offset: number;
+  length: number;
+  label: string;
+  note: string;
+  color: AnnotationColor | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectAnalysisRow {
+  artifact: ArtifactRef;
+  file_type: string | null;
+  size: number | null;
+  result: AnalysisResult;
+}
+
+export interface StringsQuery {
+  q?: string;
+  category?: string;
+  encoding?: string;
+  section?: string;
+  offset?: number;
+  limit?: number;
+}
+
+const artifactBase = (projectId: string, artifactId: string) => `/projects/${enc(projectId)}/artifacts/${enc(artifactId)}`;
+
+export const analysisApi = {
+  listAnalyzers: () => request<Analyzer[]>('/analyzers'),
+  getArtifactAnalysis: (projectId: string, artifactId: string) => request<ArtifactAnalysis>(`${artifactBase(projectId, artifactId)}/analysis`),
+  startAnalysis: (
+    projectId: string,
+    artifactId: string,
+    analyzers: string[],
+    config: Record<string, Record<string, unknown>> = {},
+    force = false,
+  ) =>
+    request<Job>(`${artifactBase(projectId, artifactId)}/analysis`, {
+      method: 'POST',
+      body: JSON.stringify({ analyzers, config, force }),
+    }),
+  getAnalysis: <T>(projectId: string, artifactId: string, analyzer: string) =>
+    request<AnalysisDetail<T>>(`${artifactBase(projectId, artifactId)}/analysis/${enc(analyzer)}`),
+  listProjectAnalysis: (projectId: string, analyzer = 'elf-analyzer') =>
+    request<ProjectAnalysisRow[]>(`/projects/${enc(projectId)}/analysis${query({ analyzer })}`),
+  listStrings: (projectId: string, artifactId: string, filter: StringsQuery = {}) =>
+    request<StringsPage>(`${artifactBase(projectId, artifactId)}/strings${query({ ...filter })}`),
+  search: (projectId: string, artifactId: string, pattern: string, mode: SearchMode, start = 0, limit = 200) =>
+    request<SearchResult>(`${artifactBase(projectId, artifactId)}/search${query({ pattern, mode, start, limit })}`),
+  boundaries: (projectId: string, artifactId: string) => request<Boundary[]>(`${artifactBase(projectId, artifactId)}/boundaries`),
+  listAnnotations: (projectId: string, artifactId: string) => request<Annotation[]>(`${artifactBase(projectId, artifactId)}/annotations`),
+  createAnnotation: (
+    projectId: string,
+    artifactId: string,
+    body: { kind: 'bookmark' | 'annotation'; offset: number; length: number; label: string; note?: string; color?: AnnotationColor | null },
+  ) => request<Annotation>(`${artifactBase(projectId, artifactId)}/annotations`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAnnotation: (projectId: string, annotationId: string, body: Partial<Pick<Annotation, 'label' | 'note' | 'color' | 'length'>>) =>
+    request<Annotation>(`/projects/${enc(projectId)}/annotations/${enc(annotationId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteAnnotation: async (projectId: string, annotationId: string) => {
+    const response = await fetch(`/api/projects/${enc(projectId)}/annotations/${enc(annotationId)}`, { method: 'DELETE' });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as unknown;
+      throw new ApiError(errorMessage(body) ?? response.statusText, response.status);
+    }
+  },
+};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, EmptyState, MessageStrip, SplitView, Tree } from '@enterprise-ui/react';
 import { api, type Artifact } from '../lib/api';
 import { buildTree, newlyExpanded } from '../lib/artifacts';
@@ -9,17 +9,22 @@ interface Props {
   firmware: Artifact;
   /** Changes when discovery results change, so the tree reloads. */
   version: number;
+  /** An artifact to reveal and select, from another view. `nonce` changes on every request. */
+  focus?: { id: string; nonce: number } | null;
 }
 
 /**
  * The artifact tree (spec section 12): firmware, carved regions, extracted filesystems and their
  * files. Children load when a node is expanded. Opens on the first extracted filesystem.
  */
-export function FilesystemExplorer({ projectId, firmware, version }: Props) {
+export function FilesystemExplorer({ projectId, firmware, version, focus }: Props) {
   const [children, setChildren] = useState<Map<string, Artifact[]>>(new Map());
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(firmware.id);
   const [error, setError] = useState<string | null>(null);
+  // A focus request wins over the default "open at the first filesystem" selection.
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
 
   const load = useCallback(
     async (ids: string[]) => {
@@ -52,8 +57,8 @@ export function FilesystemExplorer({ projectId, firmware, version }: Props) {
       const path = [...detail.ancestors.map((a) => a.id), first.id];
       await load(path);
       if (live) {
-        setExpanded(path);
-        setSelected(first.id);
+        setExpanded((previous) => Array.from(new Set([...previous, ...path])));
+        if (!focusRef.current) setSelected(first.id);
       }
     })().catch((e: Error) => live && setError(e.message));
     return () => {
@@ -82,6 +87,12 @@ export function FilesystemExplorer({ projectId, firmware, version }: Props) {
     },
     [projectId, load, children],
   );
+
+  useEffect(() => {
+    if (focus) void navigate(focus.id);
+    // Only a new focus request should navigate, not a changed callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
 
   const nodes = useMemo(
     () =>
