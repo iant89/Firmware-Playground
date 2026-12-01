@@ -2,13 +2,14 @@
 
 A firmware reverse-engineering and analysis workbench. You import a firmware image into a project, and the workbench turns it into structured, navigable artifacts.
 
-Status: Phase 2 (firmware discovery). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
+Status: Phase 3 (binary analysis). See [`Roadmap.md`](Roadmap.md) for what is built and what is still to come. The design is in [`docs/SOFTWARE_DESIGN_SPECIFICATION.md`](docs/SOFTWARE_DESIGN_SPECIFICATION.md) (v1.1).
 
 ## Layout
 
 ```
 backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds,
-              firmware discovery (app/discovery) and tool providers (app/tools)
+              firmware discovery (app/discovery), binary analyzers (app/analysis)
+              and tool providers (app/tools)
 frontend/     React + TypeScript UI on ENTERPRISE-UI
 scripts/      vendor-enterprise-ui.sh rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
 assets/brand/ brand kit (icons, favicons, splash). Web copies live in frontend/public/
@@ -92,6 +93,12 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_BINWALK_ENABLED` | `true` | Use Binwalk when it is installed |
 | `FP_BINWALK_EXTRACT` | `true` | Let Binwalk extract formats the native extractors cannot |
 | `FP_BINWALK_PATH` | unset | Binwalk executable, if not `binwalk` on `PATH` |
+| `FP_AUTO_ANALYSIS` | `true` | Run the analysis plan automatically after discovery |
+| `FP_ANALYSIS_MEMORY_BYTES` | `2147483648` (2 GiB) | Memory limit for each analysis worker process |
+| `FP_ANALYSIS_CPU_S` | `120` | CPU-time budget per analysis task |
+| `FP_ANALYSIS_TASK_TIMEOUT_S` | `180` | Wall-clock limit per analysis task; the worker is killed and the next task gets a fresh one |
+| `FP_ANALYSIS_MAX_RESULT_BYTES` | `67108864` (64 MiB) | Largest result one analyzer may return |
+| `FP_ANALYSIS_AUTO_MAX_ARTIFACTS` | `5000` | Most analyzer runs the automatic plan schedules for extracted files |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -164,6 +171,16 @@ npm run build
 | `GET /api/projects/{id}/extractions` | Extraction provenance records |
 | `GET /api/projects/{id}/relationships` | Artifact relationships. Filters: `artifact_id`, `kind` |
 | `GET /api/tools` | Installed analysis tools and versions |
+| `GET /api/analyzers` | Analyzers with their capabilities: supported types, what they produce, versions, configuration |
+| `GET /api/projects/{id}/artifacts/{aid}/analysis` | Analyzers that can process this artifact, and its existing results |
+| `POST /api/projects/{id}/artifacts/{aid}/analysis` | Run analyzers (`{"analyzers": ["entropy"], "config": {"entropy": {"window": 1024}}, "force": false}`). Cached results are reused unless `force` |
+| `GET /api/projects/{id}/artifacts/{aid}/analysis/{analyzer}` | The latest result with its provenance (`stale` when the analyzer or tool version changed) |
+| `GET /api/projects/{id}/analysis?analyzer=` | One analyzer's results across the project (default `elf-analyzer`) |
+| `GET /api/projects/{id}/artifacts/{aid}/strings` | Strings, paged. Filters: `q`, `category`, `encoding`, `section`, `offset`, `limit` |
+| `GET /api/projects/{id}/artifacts/{aid}/search?pattern=&mode=` | Hex viewer search. `mode` is `hex`, `text`, `text-i` or `utf16` |
+| `GET /api/projects/{id}/artifacts/{aid}/boundaries` | Layout regions, child artifacts and ELF sections, for the hex viewer |
+| `GET`, `POST /api/projects/{id}/artifacts/{aid}/annotations` | Hex viewer bookmarks and annotations |
+| `PATCH`, `DELETE /api/projects/{id}/annotations/{nid}` | Edit or remove one |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -189,9 +206,28 @@ Firmware is treated as hostile input:
 - Recursion stops at the depth limit. Content that repeats an ancestor is not expanded again, and identical content is expanded once.
 - Per-file, per-run byte and artifact limits stop decompression bombs.
 
+## Binary analysis
+
+After discovery, an `analyze-firmware` job runs the automatic analysis plan (spec section 54): binary metadata, entropy and strings on the firmware image, the ELF analyzer on every extracted ELF file, and binary metadata on other executables and unidentified binaries. Every other analyzer can be run on any artifact from its tab in the UI (section 55).
+
+| Analyzer | Runs on | Produces |
+| --- | --- | --- |
+| `binary-metadata` | anything | Format at offset 0, CPU architecture (from headers, else from instruction idioms, with a confidence), image and SQLite headers, PE headers (LIEF), byte statistics |
+| `elf-analyzer` | ELF | Architecture, ABI, endianness, bits, type, entry point, sections, segments, symbols, dynamic symbols, imports, exports, dependencies, relocations, dynamic entries, hardening flags. LIEF parses; pyelftools cross-checks the header and supplies the debug-info and symbol-table checks |
+| `strings` | anything | ASCII, UTF-8 and UTF-16 strings, each tagged with its ELF section and categories (URL, domain, IPv4, IPv6, email, path, shell command, username, possible password, API key, certificate, private key, version), plus deduplicated findings |
+| `entropy` | anything | Windowed Shannon entropy and classified regions. Window size is configurable |
+| `sqlite-viewer` | DATABASE | Tables, schema and the first 200 rows of each table |
+
+Analyzers run in a separate worker process with memory and CPU limits, a scrubbed environment and a per-task timeout, like the extractors. A crash or hang fails only that task. The SQLite viewer opens a private read-only copy with untrusted schema features off, and never runs views or triggers.
+
+Results are cached by content SHA-256, analyzer, analyzer version, tool versions and configuration (sections 50 and 51) in `data/cache/analysis/`, shared by all projects. Identical files are analyzed once. Each result row records the tool and versions, configuration, input hash, times, exit code and output hash. A result made by an older analyzer or tool version is reported as `stale`.
+
+The UI shows these as tabs on each artifact (Files tab) and on the firmware image itself (Binary analysis tab): a viewer where one fits (text, JSON, image, SQLite), Hex, ELF, Strings, Entropy and Metadata. The Binaries tab lists every ELF file with its architecture, ABI, type and dependencies. Offsets in every view open the hex viewer, which has search, jump to offset, selection, bookmarks and annotations, a data inspector with both byte orders, an entropy strip and shaded artifact boundaries. The hex viewer is read-only.
+
 ## Storage
 
 - The uploaded firmware is written to `data/projects/<id>/firmware/original.bin` and made read-only. The system never modifies it.
 - Extracted and carved artifacts are stored read-only in `data/projects/<id>/artifacts/<sha256 prefix>/<sha256>`. Identical content is stored once. Re-running discovery replaces them.
+- Analysis results are stored once per cache key as gzip-compressed JSON in `data/cache/analysis/`, read-only. Result rows, bookmarks and annotations are in PostgreSQL.
 - Metadata (projects, artifacts, relationships, extractions, signature hits, jobs) is stored in PostgreSQL. Large binaries stay on disk, as the spec requires.
 - Jobs are not retried or cancelled yet. A job that was running during a restart is marked failed.

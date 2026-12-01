@@ -30,6 +30,8 @@ def _package_version(name: str) -> str | None:
 
 def discover_tools(binwalk: Binwalk) -> list[ToolInfo]:
     squashfs = _package_version("PySquashfsImage")
+    lief = _package_version("lief")
+    pyelftools = _package_version("pyelftools")
     return [
         ToolInfo(
             id="signature-engine",
@@ -58,6 +60,26 @@ def discover_tools(binwalk: Binwalk) -> list[ToolInfo]:
             required=False,
             capabilities=["squashfs"],
             note="SquashFS 4.x, little-endian, gzip or xz compression.",
+        ),
+        ToolInfo(
+            id="lief",
+            name="LIEF",
+            kind="python",
+            installed=lief is not None,
+            version=lief,
+            required=False,
+            capabilities=["elf", "pe", "mach-o"],
+            note="ELF analyzer and PE headers. Runs in the sandboxed analysis worker.",
+        ),
+        ToolInfo(
+            id="pyelftools",
+            name="pyelftools",
+            kind="python",
+            installed=pyelftools is not None,
+            version=pyelftools,
+            required=False,
+            capabilities=["elf", "dwarf"],
+            note="Second ELF parser: header cross-check, ABI flags, symbol tables, debug info, string sections.",
         ),
         ToolInfo(
             id="binwalk",

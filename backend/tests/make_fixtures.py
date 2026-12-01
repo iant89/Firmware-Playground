@@ -1,6 +1,7 @@
-"""Builds the committed SquashFS fixture. Needs mksquashfs (squashfs-tools); the tests do not.
+"""Builds the committed fixtures. The tests themselves need none of these tools.
 
-    python tests/make_fixtures.py
+    python tests/make_fixtures.py            # SquashFS root filesystem (needs mksquashfs)
+    python tests/make_fixtures.py elf        # ELF binaries (needs arm-linux-gnueabihf-gcc and mips-linux-gnu-gcc)
 """
 
 import gzip
@@ -48,5 +49,24 @@ def main() -> None:
         print(out, out.stat().st_size)
 
 
+def build_elf() -> None:
+    """Cross-compiled ELF fixtures for the Phase 3 analyzers, from the sources next to them."""
+    elf = HERE / "elf"
+    subprocess.run(
+        ["arm-linux-gnueabihf-gcc", "-O2", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-fPIE", "-pie",
+         "-Wl,-z,relro,-z,now", "-s", "-o", str(elf / "httpd-arm"), str(elf / "httpd.c")],
+        check=True,
+    )  # fmt: skip
+    subprocess.run(
+        ["mips-linux-gnu-gcc", "-O2", "-fPIC", "-shared", "-Wl,-soname,libcfg.so.1", "-Wl,-z,max-page-size=4096",
+         "-Wl,-z,common-page-size=4096", "-o", str(elf / "libcfg-mips.so"), str(elf / "libcfg.c")],
+        check=True,
+    )  # fmt: skip
+    for name in ("httpd-arm", "libcfg-mips.so"):
+        print(elf / name, (elf / name).stat().st_size)
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+
+    build_elf() if sys.argv[1:] == ["elf"] else main()

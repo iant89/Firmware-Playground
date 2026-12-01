@@ -3,6 +3,8 @@ import { Badge, Card, DescriptionList, MessageStrip, type DescriptionListItem } 
 import { api, fetchContent, type Artifact, type ArtifactDetail } from '../lib/api';
 import { decodeText, extractionTone, hexDump, isTextual, modeString } from '../lib/artifacts';
 import { formatBytes, formatOffset, formatTime } from '../lib/format';
+import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
+import { useAnalysisContext } from '../analysis/useAnalysis';
 
 const PREVIEW_BYTES = 4096;
 
@@ -12,14 +14,22 @@ interface Props {
   onNavigate: (artifactId: string) => void;
 }
 
-/** Metadata (spec section 25), provenance (section 11), relationships and a content preview for one artifact. */
+/**
+ * Metadata (spec section 25), provenance (section 11), relationships and a content preview for one artifact,
+ * plus the Phase 3 views (viewer, hex, ELF, strings, entropy, metadata) in tabs.
+ */
 export function ArtifactPanel({ projectId, artifactId, onNavigate }: Props) {
   const [detail, setDetail] = useState<ArtifactDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Analysis can fill in fields such as the architecture; reload quietly when a job settles.
+  const { version } = useAnalysisContext();
+
+  useEffect(() => {
+    setDetail(null);
+  }, [projectId, artifactId]);
 
   useEffect(() => {
     let live = true;
-    setDetail(null);
     setError(null);
     api
       .getArtifact(projectId, artifactId)
@@ -28,7 +38,7 @@ export function ArtifactPanel({ projectId, artifactId, onNavigate }: Props) {
     return () => {
       live = false;
     };
-  }, [projectId, artifactId]);
+  }, [projectId, artifactId, version]);
 
   if (error) return <MessageStrip tone="error">{error}</MessageStrip>;
   if (!detail) return <p>Loading artifact…</p>;
@@ -48,62 +58,71 @@ export function ArtifactPanel({ projectId, artifactId, onNavigate }: Props) {
         <strong>{artifact.name}</strong>
       </nav>
 
-      <Card title={artifact.name} subtitle={artifact.detection ?? artifact.file_type ?? artifact.kind}>
-        <Notices artifact={artifact} />
-        <DescriptionList items={metadataItems(artifact)} columns={2} />
-      </Card>
+      <ArtifactAnalysis
+        projectId={projectId}
+        artifact={artifact}
+        onOpenArtifact={onNavigate}
+        details={
+          <div className="fp-stack">
+            <Card title={artifact.name} subtitle={artifact.detection ?? artifact.file_type ?? artifact.kind}>
+              <Notices artifact={artifact} />
+              <DescriptionList items={metadataItems(artifact)} columns={2} />
+            </Card>
 
-      {extraction && (
-        <Card title="Provenance" subtitle="How this artifact was produced">
-          <DescriptionList
-            columns={2}
-            items={[
-              { term: 'Operation', description: extraction.format === 'carve' ? 'Carved from parent' : `${extraction.format} extraction` },
-              {
-                term: 'Status',
-                description: <Badge tone={extractionTone(extraction.status)}>{extraction.status}</Badge>,
-              },
-              { term: 'Tool', description: `${extraction.tool}${extraction.tool_version ? ` (${extraction.tool_version})` : ''}` },
-              {
-                term: 'Parent artifact',
-                description: (
-                  <button type="button" className="fp-link" onClick={() => onNavigate(extraction.parent_artifact_id)}>
-                    {detail.ancestors.find((a) => a.id === extraction.parent_artifact_id)?.name ?? extraction.parent_artifact_id}
-                  </button>
-                ),
-              },
-              { term: 'Source offset', description: <span className="fp-mono">{formatOffset(extraction.source_offset)}</span> },
-              { term: 'Source size', description: formatBytes(extraction.source_size) },
-              { term: 'Generated artifacts', description: extraction.generated_count.toLocaleString() },
-              { term: 'Finished', description: extraction.ended_at ? formatTime(extraction.ended_at) : '—' },
-              ...(extraction.error ? [{ term: 'Message', description: extraction.error, span: 'full' as const }] : []),
-            ]}
-          />
-        </Card>
-      )}
+            {extraction && (
+              <Card title="Provenance" subtitle="How this artifact was produced">
+                <DescriptionList
+                  columns={2}
+                  items={[
+                    { term: 'Operation', description: extraction.format === 'carve' ? 'Carved from parent' : `${extraction.format} extraction` },
+                    {
+                      term: 'Status',
+                      description: <Badge tone={extractionTone(extraction.status)}>{extraction.status}</Badge>,
+                    },
+                    { term: 'Tool', description: `${extraction.tool}${extraction.tool_version ? ` (${extraction.tool_version})` : ''}` },
+                    {
+                      term: 'Parent artifact',
+                      description: (
+                        <button type="button" className="fp-link" onClick={() => onNavigate(extraction.parent_artifact_id)}>
+                          {detail.ancestors.find((a) => a.id === extraction.parent_artifact_id)?.name ?? extraction.parent_artifact_id}
+                        </button>
+                      ),
+                    },
+                    { term: 'Source offset', description: <span className="fp-mono">{formatOffset(extraction.source_offset)}</span> },
+                    { term: 'Source size', description: formatBytes(extraction.source_size) },
+                    { term: 'Generated artifacts', description: extraction.generated_count.toLocaleString() },
+                    { term: 'Finished', description: extraction.ended_at ? formatTime(extraction.ended_at) : '—' },
+                    ...(extraction.error ? [{ term: 'Message', description: extraction.error, span: 'full' as const }] : []),
+                  ]}
+                />
+              </Card>
+            )}
 
-      <Card title="Relationships" subtitle={`${detail.relationships.length}${detail.relationships_truncated ? '+' : ''} links to other artifacts`}>
-        {detail.relationships.length === 0 ? (
-          <p>No relationships.</p>
-        ) : (
-          <ul className="fp-relations">
-            {detail.relationships.map((r) => {
-              const outgoing = r.source.id === artifact.id;
-              const other = outgoing ? r.target : r.source;
-              return (
-                <li key={r.id}>
-                  <Badge>{outgoing ? r.kind : `${r.kind} (from)`}</Badge>{' '}
-                  <button type="button" className="fp-link fp-mono" onClick={() => onNavigate(other.id)}>
-                    {other.path}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
+            <Card title="Relationships" subtitle={`${detail.relationships.length}${detail.relationships_truncated ? '+' : ''} links to other artifacts`}>
+              {detail.relationships.length === 0 ? (
+                <p>No relationships.</p>
+              ) : (
+                <ul className="fp-relations">
+                  {detail.relationships.map((r) => {
+                    const outgoing = r.source.id === artifact.id;
+                    const other = outgoing ? r.target : r.source;
+                    return (
+                      <li key={r.id}>
+                        <Badge>{outgoing ? r.kind : `${r.kind} (from)`}</Badge>{' '}
+                        <button type="button" className="fp-link fp-mono" onClick={() => onNavigate(other.id)}>
+                          {other.path}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
 
-      {artifact.has_content && <Preview projectId={projectId} artifact={artifact} />}
+            {artifact.has_content && <Preview projectId={projectId} artifact={artifact} />}
+          </div>
+        }
+      />
     </div>
   );
 }

@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     binwalk_extract: bool = True
     binwalk_path: str | None = None
 
+    # Phase 3 binary analysis. Analyzers run in sandboxed worker processes with these limits.
+    auto_analysis: bool = True
+    analysis_memory_bytes: int = 2 * 1024 * 1024 * 1024
+    analysis_cpu_s: int = 120
+    analysis_task_timeout_s: int = 180
+    analysis_max_result_bytes: int = 64 * 1024 * 1024
+    analysis_auto_max_artifacts: int = 5000
+
 
 @lru_cache
 def get_settings() -> Settings:

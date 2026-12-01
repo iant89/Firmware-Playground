@@ -183,3 +183,298 @@ body {
     word-break: break-all;
   }
 }
+
+/* Phase 3: binary analysis. */
+.fp-analysis-bar {
+  align-items: center;
+}
+
+.fp-provenance summary {
+  cursor: pointer;
+}
+
+.fp-provenance dl {
+  margin-top: 8px;
+  font-size: 0.8em;
+}
+
+.fp-hex-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+  gap: 16px;
+  align-items: start;
+}
+
+.fp-hex-main,
+.fp-hex-side {
+  min-width: 0;
+}
+
+.fp-hex-scroll {
+  overflow-y: auto;
+  overflow-x: auto;
+  border: 1px solid var(--eui-color-border);
+  border-radius: 4px;
+  background: var(--eui-color-surface);
+  user-select: none;
+}
+
+.fp-hex-scroll:focus-visible {
+  outline: 2px solid var(--eui-color-focus);
+  outline-offset: 2px;
+}
+
+.fp-hex-rows {
+  position: sticky;
+  top: 0;
+  font-size: 12.5px;
+  line-height: 22px;
+}
+
+.fp-hex-row {
+  display: flex;
+  gap: 12px;
+  white-space: pre;
+  padding: 0 8px;
+}
+
+.fp-hex-addr {
+  color: var(--eui-color-text-secondary);
+  flex: none;
+}
+
+.fp-hex-bytes,
+.fp-hex-ascii {
+  display: inline-flex;
+  flex: none;
+}
+
+.fp-hex-byte {
+  display: inline-block;
+  width: 2.6ch;
+  text-align: center;
+  cursor: default;
+}
+
+.fp-hex-gap {
+  margin-left: 0.8ch;
+}
+
+.fp-hex-char {
+  display: inline-block;
+  width: 1.15ch;
+  text-align: center;
+}
+
+.fp-hex-zero {
+  color: var(--eui-color-text-secondary);
+  opacity: 0.6;
+}
+
+.fp-hex-bound-0 {
+  background: var(--eui-color-info-subtle);
+}
+
+.fp-hex-bound-1 {
+  background: var(--eui-color-surface-alt);
+}
+
+.fp-hex-note.fp-tone-information {
+  background: var(--eui-color-info-subtle);
+  box-shadow: inset 0 -2px 0 var(--eui-color-info);
+}
+.fp-hex-note.fp-tone-success {
+  background: var(--eui-color-success-subtle);
+  box-shadow: inset 0 -2px 0 var(--eui-color-success);
+}
+.fp-hex-note.fp-tone-warning {
+  background: var(--eui-color-warning-subtle);
+  box-shadow: inset 0 -2px 0 var(--eui-color-warning);
+}
+.fp-hex-note.fp-tone-error {
+  background: var(--eui-color-error-subtle);
+  box-shadow: inset 0 -2px 0 var(--eui-color-error);
+}
+.fp-hex-note.fp-tone-neutral {
+  background: var(--eui-color-neutral-subtle);
+  box-shadow: inset 0 -2px 0 var(--eui-color-neutral);
+}
+
+.fp-hex-selected {
+  background: var(--eui-color-surface-selected);
+  color: var(--eui-color-text);
+  opacity: 1;
+}
+
+.fp-hex-cursor {
+  outline: 2px solid var(--eui-color-primary);
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+
+.fp-inspector {
+  grid-template-columns: 1fr;
+  margin-top: 12px;
+  font-size: 0.9em;
+}
+
+.fp-inspector-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.fp-boundary-list,
+.fp-findings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 360px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.fp-findings {
+  max-height: 480px;
+  gap: 10px;
+}
+
+.fp-string {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Entropy chart: one series in the first chart colour; height is the value. */
+.fp-chart {
+  display: grid;
+  gap: 4px;
+}
+
+.fp-chart-svg {
+  width: 100%;
+  height: 190px;
+  cursor: crosshair;
+  display: block;
+}
+
+.fp-chart-bar {
+  fill: var(--eui-color-chart-1);
+}
+
+.fp-chart-bar-hover {
+  fill: var(--eui-color-primary-hover);
+}
+
+.fp-chart-grid {
+  stroke: var(--eui-color-chart-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.fp-chart-axis {
+  stroke: var(--eui-color-chart-axis);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.fp-chart-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--eui-color-text-secondary);
+}
+
+.fp-chart-tooltip {
+  min-height: 1.4em;
+  font-size: 0.9em;
+}
+
+/* Region classes: one hue, stronger for higher entropy. */
+.fp-entropy-class {
+  fill: var(--eui-color-chart-1);
+}
+.fp-entropy-0 {
+  fill-opacity: 0.08;
+}
+.fp-entropy-1 {
+  fill-opacity: 0.3;
+}
+.fp-entropy-2 {
+  fill-opacity: 0.55;
+}
+.fp-entropy-3 {
+  fill-opacity: 0.8;
+}
+.fp-entropy-4 {
+  fill-opacity: 1;
+}
+
+.fp-entropy-strip {
+  width: 100%;
+  height: 24px;
+  display: block;
+  cursor: pointer;
+  background: var(--eui-color-surface-sunken);
+  border-radius: 4px;
+}
+
+.fp-entropy-viewport {
+  fill: var(--eui-color-primary);
+  fill-opacity: 0.25;
+  stroke: var(--eui-color-primary);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.fp-viewer {
+  max-height: 640px;
+}
+
+.fp-json {
+  font-size: 0.85em;
+  max-height: 640px;
+  overflow: auto;
+}
+
+.fp-json details > summary {
+  cursor: pointer;
+}
+
+.fp-json-children {
+  padding-left: 2ch;
+  border-left: 1px solid var(--eui-color-border-subtle);
+  margin-left: 0.5ch;
+}
+
+.fp-json-key {
+  color: var(--eui-color-info-text);
+}
+
+.fp-json-string {
+  color: var(--eui-color-success-text);
+}
+
+.fp-json-number,
+.fp-json-boolean,
+.fp-json-null {
+  color: var(--eui-color-warning-text);
+}
+
+.fp-image {
+  max-width: 100%;
+  max-height: 560px;
+  image-rendering: pixelated;
+  background: repeating-conic-gradient(var(--eui-color-surface-alt) 0% 25%, var(--eui-color-surface) 0% 50%) 50% / 16px 16px;
+}
+
+@media (max-width: 960px) {
+  .fp-hex-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fp-link.fp-mono {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
