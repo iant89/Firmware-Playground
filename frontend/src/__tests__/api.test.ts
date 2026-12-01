@@ -48,3 +48,38 @@ describe('api client', () => {
     expect((error as ApiError).status).toBe(502);
   });
 });
+
+describe('phase 2 api client', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  it('reads FastAPI error details', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'discovery is already queued or running for this project' }, 409));
+    await expect(api.startDiscovery('proj_1', 4)).rejects.toMatchObject({
+      status: 409,
+      message: 'discovery is already queued or running for this project',
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/projects/proj_1/discovery');
+    expect(JSON.parse(init.body)).toEqual({ max_depth: 4 });
+  });
+
+  it('builds artifact filters into the query string', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse([]));
+    await api.listArtifacts('proj_1', { file_type: 'ELF', limit: 50 });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/proj_1/artifacts?file_type=ELF&limit=50');
+  });
+
+  it('fetches content as bytes with the total size', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array([0x68, 0x73, 0x71, 0x73]), { status: 200, headers: { 'x-total-size': '65536' } }),
+    );
+    const { fetchContent } = await import('../lib/api');
+    const content = await fetchContent('proj_1', 'art_1', 16, 4);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/proj_1/artifacts/art_1/content?offset=16&length=4');
+    expect(Array.from(content.bytes)).toEqual([0x68, 0x73, 0x71, 0x73]);
+    expect(content.total).toBe(65536);
+  });
+});
