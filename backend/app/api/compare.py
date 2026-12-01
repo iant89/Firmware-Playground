@@ -13,7 +13,7 @@ from app.compare import ENGINE_VERSION
 from app.compare.schemas import ComparisonCreate, ComparisonOut, ComparisonRun, ComparisonSide, ComparisonStarted, Page, PairOut, PairRequest
 from app.db.models import ArtifactRow, ComparisonRow, JobRow, ProjectRow
 from app.ids import new_id, now_ms
-from app.jobs.compare import ComparisonService, pair_id
+from app.jobs.compare import ComparisonBusy, ComparisonService, pair_id
 from app.jobs.runner import DISCOVERY_TOOL, HASH_TOOL
 from app.jobs.serialize import job_out
 
@@ -156,9 +156,10 @@ async def get_comparison(comparison_id: str, session: Session) -> ComparisonOut:
 @router.post("/comparisons/{comparison_id}/run", status_code=status.HTTP_202_ACCEPTED, response_model=ComparisonStarted)
 async def rerun_comparison(comparison_id: str, body: ComparisonRun, request: Request, session: Session) -> ComparisonStarted:
     row = await require_comparison(session, comparison_id)
-    if row.status in ("queued", "running"):
-        raise HTTPException(status.HTTP_409_CONFLICT, "the comparison is already running")
-    job = await service(request).start(row.id, force=body.force)
+    try:
+        job = await service(request).start(row.id, force=body.force, claim=True)
+    except ComparisonBusy as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.refresh(row)
     return ComparisonStarted(comparison=await comparison_out(session, row), job=job_out(job))
 

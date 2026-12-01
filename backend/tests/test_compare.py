@@ -271,7 +271,9 @@ def test_comparison_end_to_end(client: TestClient, compared) -> None:
     again = client.post(f"/api/comparisons/{cid}/run", json={})
     assert again.status_code == 202
     assert wait_for_job(client, again.json()["job"]["id"], timeout=60)["status"] == "complete"
-    assert client.get(f"/api/comparisons/{cid}").json()["cached"] is True
+    rerun = client.get(f"/api/comparisons/{cid}").json()
+    # A fast (reused) run must not be left "queued" by the enqueue path writing after the handler finished.
+    assert rerun["cached"] is True and rerun["status"] == "complete" and rerun["job_id"] == again.json()["job"]["id"]
     assert client.get("/api/comparisons", params={"project_id": base}).json()[0]["id"] == cid
     # Comparisons do not change the analysis status of the target firmware.
     firmware = client.get(f"/api/projects/{target}").json()["firmware_artifact_id"]

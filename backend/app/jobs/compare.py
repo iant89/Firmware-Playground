@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis import registry
@@ -55,6 +55,10 @@ CODE_ANALYZERS = ("ghidra", "disassembly")
 COMPARED_ANALYZERS = ("strings", "config-analyzer", "elf-analyzer", "web-analyzer", "yara", *CODE_ANALYZERS)
 MAX_ELF_ROWS = 500
 ROOT_KEY = "<firmware>"
+
+
+class ComparisonBusy(Exception):
+    """A run was asked for while one is already queued or running."""
 
 
 @dataclass
@@ -119,7 +123,8 @@ class ComparisonService:
 
     # --- Starting ------------------------------------------------------------------------------------
 
-    async def start(self, comparison_id: str, *, force: bool = False) -> JobRow:
+    async def start(self, comparison_id: str, *, force: bool = False, claim: bool = False) -> JobRow:
+        """Queue a comparison run. With ``claim``, refuse (``ComparisonBusy``) when one is already queued or running."""
         async with self.runner.sessions() as session:
             row = await session.get(ComparisonRow, comparison_id)
             if row is None:
@@ -128,12 +133,23 @@ class ComparisonService:
             if target is None or not target.firmware_artifact_id:
                 raise ValueError("the target project has no firmware")
             firmware_id = target.firmware_artifact_id
+            if claim:
+                # Atomic check-and-set, so two concurrent re-runs cannot both start a job.
+                claimed = await session.execute(
+                    update(ComparisonRow)
+                    .where(ComparisonRow.id == comparison_id, ComparisonRow.status.notin_(("queued", "running")))
+                    .values(status="queued", error=None)
+                )
+                await session.commit()
+                if claimed.rowcount == 0:
+                    raise ComparisonBusy("the comparison is already running")
         job = await self.runner.enqueue(row.target_project_id, firmware_id, COMPARE_TOOL, {"comparison_id": comparison_id, "force": force})
         async with self.runner.sessions() as session:
-            row = await session.get(ComparisonRow, comparison_id)
-            if row is not None:
+            row = (await session.scalars(select(ComparisonRow).where(ComparisonRow.id == comparison_id).with_for_update())).first()
+            # The handler records its own job id when it starts; if it already has, it owns the status now.
+            if row is not None and row.job_id != job.id:
                 row.status, row.job_id, row.error = "queued", job.id, None
-                await session.commit()
+            await session.commit()
         return job
 
     async def start_pair(self, comparison_id: str, a_id: str, b_id: str, *, force: bool = False) -> JobRow:
@@ -142,7 +158,7 @@ class ComparisonService:
             if row is None:
                 raise ValueError("comparison not found")
         job = await self.runner.enqueue(row.target_project_id, b_id, COMPARE_PAIR_TOOL, {"comparison_id": comparison_id, "a": a_id, "b": b_id, "force": force})
-        await self._set_pair(comparison_id, pair_id(a_id, b_id), {"status": "queued", "job_id": job.id, "error": None})
+        await self._set_pair(comparison_id, pair_id(a_id, b_id), {"status": "queued", "job_id": job.id, "error": None}, unless_job=job.id)
         return job
 
     # --- Handlers ------------------------------------------------------------------------------------
@@ -176,7 +192,8 @@ class ComparisonService:
 
     async def _finish(self, comparison_id: str, *, error: str | None = None, **values: Any) -> None:
         async with self.runner.sessions() as session:
-            row = await session.get(ComparisonRow, comparison_id)
+            # Locked, because pair jobs merge into ``pairs`` at the same time.
+            row = (await session.scalars(select(ComparisonRow).where(ComparisonRow.id == comparison_id).with_for_update())).first()
             if row is None:
                 return
             row.status = "failed" if error else "complete"
@@ -650,12 +667,15 @@ class ComparisonService:
             info["status"] = "failed"
         return info
 
-    async def _set_pair(self, comparison_id: str, pid: str, values: dict[str, Any]) -> None:
+    async def _set_pair(self, comparison_id: str, pid: str, values: dict[str, Any], *, unless_job: str | None = None) -> None:
+        """Merge ``values`` into one pair's state. ``unless_job`` skips the write once that job has recorded itself."""
         async with self.runner.sessions() as session:
             row = (await session.scalars(select(ComparisonRow).where(ComparisonRow.id == comparison_id).with_for_update())).first()
             if row is None:
                 return
             pairs = dict(row.pairs or {})
+            if unless_job and (pairs.get(pid) or {}).get("job_id") == unless_job:
+                return
             pairs[pid] = clean({**(pairs.get(pid) or {}), **values, "updated_at": now_ms()})
             row.pairs = pairs
             await session.commit()
