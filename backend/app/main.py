@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.api import analysis as analysis_api
+from app.api import code as code_api
 from app.api import discovery as discovery_api
 from app.api import routes, ws
 from app.config import Settings, get_settings
@@ -51,5 +52,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes.router)
     app.include_router(discovery_api.router)
     app.include_router(analysis_api.router)
+    app.include_router(code_api.router)
     app.include_router(ws.router)
     return app

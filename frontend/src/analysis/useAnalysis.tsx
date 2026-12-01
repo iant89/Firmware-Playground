@@ -25,8 +25,10 @@ export function activeJobFor(jobs: Job[], artifactId: string, analyzer: string):
   return jobs.find(
     (j) =>
       ACTIVE.has(j.status) &&
-      ((j.tool === 'analyze-artifact' && j.artifact_id === artifactId && ((j.params?.analyzers as string[] | undefined) ?? []).includes(analyzer)) ||
-        j.tool === 'analyze-firmware'),
+      (((j.tool === 'analyze-artifact' || j.tool === 'analyze-ghidra') &&
+        j.artifact_id === artifactId &&
+        ((j.params?.analyzers as string[] | undefined) ?? []).includes(analyzer)) ||
+        (j.tool === 'analyze-firmware' && analyzer !== 'ghidra')),
   );
 }
 

@@ -235,10 +235,10 @@ def test_sandbox_memory_limit_fails_cleanly(tmp_path: Path) -> None:
 
 
 def test_capabilities_pick_analyzers_by_type() -> None:
-    assert {a.name for a in registry.applicable("ELF", True)} == {"binary-metadata", "elf-analyzer", "strings", "entropy"}
+    assert {a.name for a in registry.applicable("ELF", True)} == {"binary-metadata", "elf-analyzer", "strings", "entropy", "disassembly", "ghidra"}
     assert {a.name for a in registry.applicable("DATABASE", True)} == {"binary-metadata", "strings", "entropy", "sqlite-viewer"}
     assert registry.applicable("DIRECTORY", False) == []
-    assert {a.name for a in registry.automatic("ELF", True, is_root=False)} == {"elf-analyzer"}
+    assert {a.name for a in registry.automatic("ELF", True, is_root=False)} == {"elf-analyzer", "disassembly"}
     assert {a.name for a in registry.automatic("FIRMWARE", True, is_root=True)} == {"binary-metadata", "strings", "entropy"}
     assert {a.name for a in registry.automatic("TEXT", True, is_root=False)} == set()
 

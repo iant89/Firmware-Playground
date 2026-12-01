@@ -99,6 +99,17 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_ANALYSIS_TASK_TIMEOUT_S` | `180` | Wall-clock limit per analysis task; the worker is killed and the next task gets a fresh one |
 | `FP_ANALYSIS_MAX_RESULT_BYTES` | `67108864` (64 MiB) | Largest result one analyzer may return |
 | `FP_ANALYSIS_AUTO_MAX_ARTIFACTS` | `5000` | Most analyzer runs the automatic plan schedules for extracted files |
+| `FP_GHIDRA_ENABLED` | `true` | Use Ghidra when it is installed |
+| `FP_GHIDRA_INSTALL_DIR` | unset | Ghidra directory. Otherwise `GHIDRA_INSTALL_DIR`, `analyzeHeadless` on `PATH`, then `/opt/ghidra` |
+| `FP_GHIDRA_JAVA_HOME` | unset | JDK 21 for Ghidra, if not the one on `PATH` |
+| `FP_GHIDRA_WORKERS` | `1` | Concurrent Ghidra jobs (a separate lane, so Ghidra never blocks other jobs) |
+| `FP_GHIDRA_MAX_MEMORY` | `2G` | Java heap for each Ghidra run |
+| `FP_GHIDRA_CPUS` | `2` | Analysis threads per Ghidra run |
+| `FP_GHIDRA_TIMEOUT_S` | `1800` | Wall-clock limit per Ghidra run; the whole process group is killed |
+| `FP_GHIDRA_ANALYSIS_TIMEOUT_S` | `1200` | Ghidra's own auto-analysis time limit per file |
+| `FP_GHIDRA_MAX_OUTPUT_BYTES` | `268435456` (256 MiB) | Largest export Ghidra may write |
+| `FP_GHIDRA_AUTO` | `false` | Run Ghidra automatically on ELF executables after discovery (slow) |
+| `FP_GHIDRA_AUTO_MAX` | `25` | Most files the automatic plan sends to Ghidra |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -116,6 +127,13 @@ Binwalk is not in the API image by default. To include Debian's Binwalk and the 
 
 ```bash
 FP_WITH_BINWALK=true docker compose up --build
+```
+
+Ghidra is not in the API image by default either. To include it with a headless JDK 21, pass a release zip from the [Ghidra releases page](https://github.com/NationalSecurityAgency/ghidra/releases) and its SHA-256 (the build checks it):
+
+```bash
+FP_WITH_GHIDRA=true FP_GHIDRA_URL=https://github.com/.../ghidra_<version>_PUBLIC_<date>.zip \
+  FP_GHIDRA_SHA256=<sha256 from the release page> docker compose up --build
 ```
 
 The web container serves the built UI with nginx and proxies `/api` and `/ws` to the API.
@@ -176,6 +194,13 @@ npm run build
 | `POST /api/projects/{id}/artifacts/{aid}/analysis` | Run analyzers (`{"analyzers": ["entropy"], "config": {"entropy": {"window": 1024}}, "force": false}`). Cached results are reused unless `force` |
 | `GET /api/projects/{id}/artifacts/{aid}/analysis/{analyzer}` | The latest result with its provenance (`stale` when the analyzer or tool version changed) |
 | `GET /api/projects/{id}/analysis?analyzer=` | One analyzer's results across the project (default `elf-analyzer`) |
+| `GET /api/projects/{id}/artifacts/{aid}/code` | Code overview: architecture, regions, counts, and which providers (Capstone, Ghidra) have results or are available |
+| `GET /api/projects/{id}/artifacts/{aid}/code/functions?q=&kind=&sort=&offset=&limit=` | Function browser, filtered and paged by the server |
+| `GET /api/projects/{id}/artifacts/{aid}/code/function?address=` | One function: basic blocks, callers, callees, strings and data it uses |
+| `GET /api/projects/{id}/artifacts/{aid}/code/symbols?q=&kind=` | Symbols, imports and labels |
+| `GET /api/projects/{id}/artifacts/{aid}/code/xrefs?address=&direction=to\|from` | Cross references to or from an address |
+| `GET /api/projects/{id}/artifacts/{aid}/code/listing?address=` | Disassembly of the function containing an address (or a window around it), with labels, targets, data references and file offsets |
+| `GET /api/projects/{id}/artifacts/{aid}/code/decompiled?address=` | Ghidra's C for the function containing an address, with linked names |
 | `GET /api/projects/{id}/artifacts/{aid}/strings` | Strings, paged. Filters: `q`, `category`, `encoding`, `section`, `offset`, `limit` |
 | `GET /api/projects/{id}/artifacts/{aid}/search?pattern=&mode=` | Hex viewer search. `mode` is `hex`, `text`, `text-i` or `utf16` |
 | `GET /api/projects/{id}/artifacts/{aid}/boundaries` | Layout regions, child artifacts and ELF sections, for the hex viewer |
@@ -223,6 +248,19 @@ Analyzers run in a separate worker process with memory and CPU limits, a scrubbe
 Results are cached by content SHA-256, analyzer, analyzer version, tool versions and configuration (sections 50 and 51) in `data/cache/analysis/`, shared by all projects. Identical files are analyzed once. Each result row records the tool and versions, configuration, input hash, times, exit code and output hash. A result made by an older analyzer or tool version is reported as `stale`.
 
 The UI shows these as tabs on each artifact (Files tab) and on the firmware image itself (Binary analysis tab): a viewer where one fits (text, JSON, image, SQLite), Hex, ELF, Strings, Entropy and Metadata. The Binaries tab lists every ELF file with its architecture, ABI, type and dependencies. Offsets in every view open the hex viewer, which has search, jump to offset, selection, bookmarks and annotations, a data inspector with both byte orders, an entropy strip and shaded artifact boundaries. The hex viewer is read-only.
+
+## Reverse engineering
+
+Two analyzers produce code views (spec sections 15 and 16). Both use the same caching and provenance as the other analyzers, and every code endpoint takes `source=auto|disassembly|ghidra` (auto prefers Ghidra when it has a result).
+
+| Analyzer | Runs on | Produces |
+| --- | --- | --- |
+| `disassembly` | ELF (automatically), raw binaries and firmware (on demand, with an architecture and base address) | Capstone recursive-descent disassembly: functions, basic blocks, calls, imports (`name@plt`, `name@got`), symbols, strings and cross references. It follows ARM literal pools and Thumb, MIPS `$gp`/GOT calls, AArch64 `adrp` pairs and x86-64 RIP-relative addressing, and finds `main` through `__libc_start_main`. ARM, Thumb, AArch64, MIPS32/64, x86, x86-64, PowerPC, RISC-V, SuperH and SPARC |
+| `ghidra` | ELF, raw binaries and firmware, on demand | Ghidra's headless analysis exported to JSON: functions, symbols, strings, cross references and decompiled C (up to `decompile_limit` functions, each with `decompile_timeout`) |
+
+Ghidra runs `analyzeHeadless` in its own job lane (`analyze-ghidra`), one run at a time by default, in a child process with memory, CPU-time, file-size and wall-clock limits, a scrubbed environment and a throwaway project directory. When Ghidra or Java is missing, the Discovery tools list says why, the Ghidra analyzer reports itself as unavailable, and the rest of the app works without it.
+
+The Code tab (ELF, raw binaries and firmware) has a function browser, a disassembly listing with clickable addresses, call and jump targets and data references, back and forward history, go to address, a Decompiled tab, cross references to and from any address, and a symbol browser. File offsets open the hex viewer.
 
 ## Storage
 

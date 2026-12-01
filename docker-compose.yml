@@ -7,6 +7,9 @@
 # Binwalk is optional. Include it in the API image with:
 #   FP_WITH_BINWALK=true docker compose up --build
 #
+# Ghidra is optional too. Include it with the release zip's URL and SHA-256:
+#   FP_WITH_GHIDRA=true FP_GHIDRA_URL=https://... FP_GHIDRA_SHA256=... docker compose up --build
+#
 # Set FP_POSTGRES_PASSWORD in the environment or a .env file to change the database password.
 name: firmware-playground
 
@@ -31,6 +34,9 @@ services:
       context: ./backend
       args:
         WITH_BINWALK: ${FP_WITH_BINWALK:-false}
+        WITH_GHIDRA: ${FP_WITH_GHIDRA:-false}
+        GHIDRA_URL: ${FP_GHIDRA_URL:-}
+        GHIDRA_SHA256: ${FP_GHIDRA_SHA256:-}
     # Firmware is hostile input (spec section 36). The API runs as a non-root user; these
     # settings stop it from gaining privileges. Extractors run in child processes with rlimits.
     security_opt:
@@ -42,6 +48,8 @@ services:
       FP_DATA_DIR: /data
       FP_MAX_UPLOAD_BYTES: ${FP_MAX_UPLOAD_BYTES:-536870912}
       FP_DISCOVERY_MAX_DEPTH: ${FP_DISCOVERY_MAX_DEPTH:-8}
+      FP_GHIDRA_AUTO: ${FP_GHIDRA_AUTO:-false}
+      FP_GHIDRA_MAX_MEMORY: ${FP_GHIDRA_MAX_MEMORY:-2G}
     volumes:
       - fpdata:/data
     depends_on:

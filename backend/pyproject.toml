@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "firmware-playground-backend"
-version = "0.3.0"
+version = "0.4.0"
 description = "Firmware Playground API: projects, firmware discovery, artifacts, jobs and WebSocket progress."
 requires-python = ">=3.12"
 dependencies = [
@@ -19,6 +19,7 @@ dependencies = [
   "PySquashfsImage>=0.9",
   "lief>=0.16",
   "pyelftools>=0.31",
+  "capstone>=5.0",
 ]
 
 [project.optional-dependencies]

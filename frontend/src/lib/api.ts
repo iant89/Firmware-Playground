@@ -625,3 +625,194 @@ export const analysisApi = {
     }
   },
 };
+
+// --- Phase 4: reverse engineering --------------------------------------------------------
+// Addresses are hex strings ("0x401000"): JavaScript numbers cannot hold every 64-bit address.
+
+export type CodeSourceName = 'disassembly' | 'ghidra';
+export type CodeSourceParam = 'auto' | CodeSourceName;
+
+export interface CodeSource {
+  analyzer: CodeSourceName;
+  title: string;
+  available: boolean;
+  problem: string | null;
+  result: AnalysisResult | null;
+}
+
+export interface CodeRegion {
+  name: string;
+  start: string;
+  end: string;
+  offset: number;
+  executable: boolean;
+}
+
+export interface CodeOverview {
+  source: CodeSourceName | null;
+  sources: CodeSource[];
+  arch?: string | null;
+  arch_label?: string | null;
+  bits?: number | null;
+  endianness?: string | null;
+  entry?: string | null;
+  image_base?: string | null;
+  language?: string | null;
+  regions: CodeRegion[];
+  counts: Record<string, number | null>;
+  truncated: string[];
+  warnings: string[];
+}
+
+export interface CodeFunction {
+  address: string;
+  name: string;
+  end: string;
+  size: number;
+  kind: 'function' | 'thunk' | string;
+  thunk_for: string | null;
+  thumb: boolean;
+  blocks: number;
+  instructions: number | null;
+  calls: number;
+  callers: number;
+  decompiled: boolean;
+  signature: string | null;
+  source: string | null;
+  error: string | null;
+}
+
+export interface FunctionPage {
+  source: CodeSourceName;
+  total: number;
+  matched: number;
+  offset: number;
+  items: CodeFunction[];
+}
+
+export interface CodeSymbol {
+  name: string;
+  address: string | null;
+  size: number | null;
+  type: string;
+  binding: string | null;
+  section: string | null;
+  source: string;
+  is_function: boolean;
+}
+
+export interface SymbolPage {
+  source: CodeSourceName;
+  total: number;
+  matched: number;
+  offset: number;
+  types: Record<string, number>;
+  items: CodeSymbol[];
+}
+
+export interface Xref {
+  source: string;
+  target: string;
+  kind: 'call' | 'jump' | 'data' | string;
+  source_function: string | null;
+  source_function_address: string | null;
+  target_label: string | null;
+  string: string | null;
+}
+
+export interface XrefPage {
+  address: string;
+  label: string | null;
+  direction: 'to' | 'from';
+  total: number;
+  items: Xref[];
+}
+
+export interface FunctionDetail {
+  function: CodeFunction;
+  blocks: { start: string; end: string; successors: string[] }[];
+  callers: Xref[];
+  callees: Xref[];
+  strings: Xref[];
+  data: Xref[];
+}
+
+export interface Instruction {
+  address: string;
+  offset: number | null;
+  size: number;
+  bytes: string;
+  mnemonic: string;
+  operands: string;
+  kind: 'call' | 'jump' | 'cjump' | 'ret' | 'ijump' | 'icall' | null;
+  target: string | null;
+  target_label: string | null;
+  label: string | null;
+  block_start: boolean;
+  xrefs: number;
+  refs: { target: string; kind: string; label: string | null; string: string | null }[];
+}
+
+export interface Listing {
+  source: CodeSourceName;
+  arch: string;
+  thumb: boolean;
+  address: string;
+  function: CodeFunction | null;
+  previous: CodeFunction | null;
+  next: CodeFunction | null;
+  instructions: Instruction[];
+  truncated: boolean;
+}
+
+export interface Decompiled {
+  function: CodeFunction;
+  code: string | null;
+  error: string | null;
+  links: { name: string; address: string }[];
+  ghidra: string | null;
+}
+
+const codeBase = (projectId: string, artifactId: string) => `${artifactBase(projectId, artifactId)}/code`;
+
+export const codeApi = {
+  overview: (projectId: string, artifactId: string) => request<CodeOverview>(codeBase(projectId, artifactId)),
+  functions: (
+    projectId: string,
+    artifactId: string,
+    filter: { source?: CodeSourceParam; q?: string; kind?: string; sort?: 'address' | 'name' | 'size' | 'callers'; offset?: number; limit?: number } = {},
+  ) => request<FunctionPage>(`${codeBase(projectId, artifactId)}/functions${query({ ...filter })}`),
+  function: (projectId: string, artifactId: string, address: string, source: CodeSourceParam = 'auto') =>
+    request<FunctionDetail>(`${codeBase(projectId, artifactId)}/function${query({ address, source })}`),
+  symbols: (projectId: string, artifactId: string, filter: { source?: CodeSourceParam; q?: string; type?: string; offset?: number; limit?: number } = {}) =>
+    request<SymbolPage>(`${codeBase(projectId, artifactId)}/symbols${query({ ...filter })}`),
+  xrefs: (projectId: string, artifactId: string, address: string, direction: 'to' | 'from' = 'to', source: CodeSourceParam = 'auto') =>
+    request<XrefPage>(`${codeBase(projectId, artifactId)}/xrefs${query({ address, direction, source })}`),
+  listing: (projectId: string, artifactId: string, address: string, source: CodeSourceParam = 'auto') =>
+    request<Listing>(`${codeBase(projectId, artifactId)}/listing${query({ address, source })}`),
+  decompiled: (projectId: string, artifactId: string, address: string) =>
+    request<Decompiled>(`${codeBase(projectId, artifactId)}/decompiled${query({ address })}`),
+};
+
+/** Normalizes user input ("401000", "0x401000", "4198400") to a hex address string, or null. */
+export function parseAddress(text: string): string | null {
+  const t = text.trim().toLowerCase().replace(/_/g, '');
+  if (!t) return null;
+  try {
+    const value = /^0x[0-9a-f]+$/.test(t) ? BigInt(t) : /^[0-9a-f]+$/.test(t) && /[a-f]/.test(t) ? BigInt(`0x${t}`) : /^\d+$/.test(t) ? BigInt(t) : null;
+    if (value === null || value < 0n || value >= 1n << 64n) return null;
+    return `0x${value.toString(16)}`;
+  } catch {
+    return null;
+  }
+}
+
+/** True when two hex address strings name the same address. */
+export function sameAddress(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    return BigInt(a) === BigInt(b);
+  } catch {
+    return false;
+  }
+}

@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering in review).
 
 ---
 
@@ -131,13 +131,34 @@ Not done in Phase 3, and why:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Capstone | Not started | |
-| Disassembly viewer | Not started | |
-| Ghidra integration | Not started | |
-| Decompiled code viewer | Not started | |
-| Function browser | Not started | |
-| Symbol browser | Not started | |
-| Cross references | Not started | |
+| Capstone | Done | `capstone==5.0.9`, registered as a tool with its version. `backend/app/analysis/code.py`: recursive-descent disassembly from the entry point, symbols, init/fini arrays and code pointers found in data. Tracks constants per basic block to resolve ARM literal pools and `add pc`, Thumb pointers, MIPS `$gp`/GOT calls (local and global GOT), AArch64 `adrp` pairs, x86-64 RIP-relative loads and PLT/GOT slots, so imports show as `name@plt`. Finds `main` through `__libc_start_main`. ELF with or without a section table, and raw images with a chosen architecture and base address. Runs in the analysis sandbox, automatically on ELF files. |
+| Disassembly viewer | Done | Code tab (section 15). Function listing or a linear window around any address, labels, block starts, clickable call and jump targets, data references with their strings, an "N references" link on each address, back and forward history, go to address, and file offsets that open the hex viewer. Windows outside known functions are decoded on demand by a hidden sandboxed analyzer and cached. |
+| Ghidra integration | Partial | Section 16. `analyzeHeadless` runs in a dedicated `analyze-ghidra` job lane (1 worker by default, so it never blocks other jobs) with rlimits, a heap limit, a wall-clock timeout that kills the process group, a scrubbed environment and a throwaway project. A Java post-script (`backend/app/tools/ghidra_scripts/FirmwarePlaygroundExport.java`) exports functions, blocks, symbols, strings, xrefs and decompiled C to JSON, which Python normalizes into the same shape as Capstone's. Detected from settings, `GHIDRA_INSTALL_DIR`, `PATH` or `/opt/ghidra` with its Java version (section 34); when missing, the tools list and the Code tab say why and everything else works. Optional in the API image (`FP_WITH_GHIDRA`). Partial because it has not run against a real Ghidra here (see below). |
+| Decompiled code viewer | Done | Ghidra's C with syntax highlighting; names of functions and labels are links that open that function's decompiled code. Shows Ghidra's error for functions it could not decompile. Explains how to install Ghidra when it is missing. |
+| Function browser | Done | Server-side search, kind filter (functions, imports, thunks) and sort, with size, blocks, calls and callers. Function detail endpoint lists blocks, callers, callees, strings and data. |
+| Symbol browser | Done | Symbols, imports and labels with search and kind filter; each opens the disassembly. |
+| Cross references | Done | References to and from any address (calls, jumps, data), with the containing function, each a link. Available from both providers. |
+
+Phase 4 checks:
+
+- Backend: 152 pytest tests pass, 1 skipped (23 new in `tests/test_code.py`). Capstone on the ARM/Thumb PIE, MIPS shared library, new x86-64 PIE and stripped static AArch64 fixtures; raw images; refusal on random data; hostile ELFs (bad headers, huge counts, missing sections); the on-demand window; Ghidra detection, command limits, export normalization (PIE rebase, junk input) and failure handling; the Ghidra lane with a stand-in `analyzeHeadless` that takes 3 seconds while another analysis job finishes; the code API with and without results.
+- Frontend: 48 Vitest tests (5 new), typecheck and build.
+- End-to-end browser run against the real API with a stand-in Ghidra: disassembly, following a call and back, running Ghidra, decompiled view and its links, cross references, symbols. No horizontal scroll at phone width.
+
+Open for Phase 4 (needs Ian locally):
+
+- **Real Ghidra.** Ghidra could not be downloaded in this environment, so the export script was compile-checked against stub classes and the pipeline was tested with a stand-in. Run it once with Ghidra 11.x or 12.x and JDK 21 (`FP_GHIDRA_INSTALL_DIR=/path/to/ghidra`, then Run Ghidra on an ELF in the Code tab) and check that functions and decompiled code appear.
+- `FP_WITH_GHIDRA=true FP_GHIDRA_URL=... FP_GHIDRA_SHA256=... docker compose up --build`: check that the JDK installs, Ghidra is found at `/opt/ghidra`, and the 2 GB heap is enough with `cap_drop: ALL`.
+- `docker compose up --build` without Ghidra: check that the Capstone wheel installs in `python:3.13-slim`.
+
+Not done in Phase 4, and why:
+
+- **Ghidra in its own container.** Partial. Section 16 asks for a dedicated worker; it is a dedicated job lane and process with limits inside the API container, like the other analyzers. A separate container needs a queue between containers, which is not in place yet (see the Redis decision below).
+- **Control-flow graph view.** Not started. Blocks and edges are in the API (`/code/function`), but there is no graph drawing yet. It needs a layout library and fits with the Phase 6 function diff.
+- **Decompiling one function on demand.** Not done. Ghidra decompiles up to `decompile_limit` functions (default 2000) per run; a later function needs a re-run with a higher limit. On-demand decompile needs a long-lived Ghidra process.
+- **Gaps between functions.** Code reached only through computed jumps that the constant tracker cannot resolve is not found by Capstone. It can still be viewed with go to address, and Ghidra finds more.
+- **Raw firmware images.** Basic. The user picks the architecture and base address; there is no automatic base-address detection or memory map for multi-region images.
+- **Renaming, comments and types in the code view.** Not started; the spec does not require them for Phase 4.
 
 ## Phase 5: Intelligence
 
@@ -190,4 +211,4 @@ Not done in Phase 3, and why:
 - **`artifacts.path` changed meaning in Phase 2.** It is now the virtual path (`/router.bin`, `/usr/sbin/httpd`), as spec section 25 describes. The on-disk location moved to `storage_path`; the migration converts existing rows.
 - **SquashFS through PySquashfsImage (LGPL, pure Python).** Chosen over calling `unsquashfs` so the common case needs no external tool. It runs in the sandboxed extractor process like every other extractor.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
-- **Ghidra, YARA, QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. Binwalk is wired up as an optional provider in Phase 2.
+- **YARA, QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.

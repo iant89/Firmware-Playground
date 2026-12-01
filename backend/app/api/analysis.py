@@ -17,7 +17,7 @@ from app.api.routes import Session, require_project
 from app.db.models import AnalysisResultRow, AnnotationRow, ArtifactRow
 from app.ids import new_id, now_ms
 from app.jobs.discovery import clean
-from app.jobs.runner import ANALYZE_ARTIFACT_TOOL
+from app.jobs.runner import ANALYZE_ARTIFACT_TOOL, GHIDRA_TOOL
 from app.jobs.serialize import job_out
 from app.schemas import (
     AnalysisDetailOut,
@@ -46,7 +46,12 @@ MAX_PATTERN = 256
 MAX_ANNOTATIONS = 5000
 MAX_BOUNDARIES = 2000
 # Parts of a large result that are only served through their own paged endpoint.
-HEAVY_KEYS = {"strings": ("strings",)}
+HEAVY_KEYS = {
+    "strings": ("strings",),
+    # Code results are browsed through /code/* (app/api/code.py).
+    "disassembly": ("functions", "symbols", "imports", "labels", "xrefs", "strings"),
+    "ghidra": ("functions", "symbols", "imports", "labels", "xrefs", "strings", "decompiled"),
+}
 
 
 def analyzer_out(a: registry.Analyzer) -> AnalyzerOut:
@@ -90,7 +95,7 @@ async def _result(session: Session, artifact_id: str, analyzer: str) -> Analysis
 @router.get("/analyzers", response_model=list[AnalyzerOut])
 async def list_analyzers() -> list[AnalyzerOut]:
     """Every analyzer with its capabilities (spec section 53): what it supports, what it produces, its versions."""
-    return [analyzer_out(a) for a in registry.ANALYZERS.values()]
+    return [analyzer_out(a) for a in registry.visible()]
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/analysis", response_model=ArtifactAnalysisOut)
@@ -126,14 +131,24 @@ async def start_analysis(project_id: str, artifact_id: str, body: AnalysisReques
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
         if not analyzer.can_process(row.file_type, True):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{analyzer.title} does not support {row.file_type or 'this'} artifacts")
+        if analyzer.hidden:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown analyzer {name!r}")
         if not analyzer.available():
-            raise HTTPException(status.HTTP_409_CONFLICT, f"{analyzer.title} needs {analyzer.tool_version()}")
+            problem = request.app.state.analysis.ghidra.problem if analyzer.runner == "ghidra" else None
+            raise HTTPException(status.HTTP_409_CONFLICT, problem or f"{analyzer.title} needs {', '.join(analyzer.missing())}")
     unknown = set(body.config) - set(names)
     if unknown:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"configuration given for analyzers not requested: {', '.join(sorted(unknown))}")
-    params = {"analyzers": names, "config": {k: v for k, v in body.config.items()}, "force": body.force}
-    job = await request.app.state.runner.enqueue(project_id, row.id, ANALYZE_ARTIFACT_TOOL, params)
-    return job_out(job)
+    # Ghidra runs in its own lane (a dedicated worker), so it gets its own job.
+    ghidra = [n for n in names if registry.get(n).runner == "ghidra"]
+    others = [n for n in names if n not in ghidra]
+    runner = request.app.state.runner
+    jobs = []
+    for tool, group in ((ANALYZE_ARTIFACT_TOOL, others), (GHIDRA_TOOL, ghidra)):
+        if group:
+            params = {"analyzers": group, "config": {k: v for k, v in body.config.items() if k in group}, "force": body.force}
+            jobs.append(await runner.enqueue(project_id, row.id, tool, params))
+    return job_out(jobs[0])
 
 
 @router.get("/projects/{project_id}/artifacts/{artifact_id}/analysis/{analyzer}", response_model=AnalysisDetailOut)

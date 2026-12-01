@@ -37,6 +37,20 @@ class Settings(BaseSettings):
     analysis_max_result_bytes: int = 64 * 1024 * 1024
     analysis_auto_max_artifacts: int = 5000
 
+    # Phase 4 reverse engineering. Ghidra is optional; it runs headless in a dedicated worker lane.
+    ghidra_enabled: bool = True
+    ghidra_install_dir: Path | None = None
+    ghidra_java_home: Path | None = None
+    ghidra_workers: int = 1
+    ghidra_max_memory: str = "2G"
+    ghidra_cpus: int = 2
+    ghidra_timeout_s: int = 1800
+    ghidra_analysis_timeout_s: int = 1200
+    ghidra_max_output_bytes: int = 256 * 1024 * 1024
+    # Run Ghidra automatically on ELF executables after discovery (off by default: it is slow).
+    ghidra_auto: bool = False
+    ghidra_auto_max: int = 25
+
 
 @lru_cache
 def get_settings() -> Settings:
