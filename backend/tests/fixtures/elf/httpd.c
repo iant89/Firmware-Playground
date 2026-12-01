@@ -1,4 +1,7 @@
-/* Source of the ELF test fixtures. Built by tests/make_fixtures.py with cross compilers. */
+/* Source of the httpd ELF test fixtures, built with cross compilers:
+ *   arm-linux-gnueabihf-gcc -O2 -fPIE -pie -o httpd-arm httpd.c
+ *   gcc -O2 -fPIE -pie -o httpd-x86_64 httpd.c
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

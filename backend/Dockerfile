@@ -17,6 +17,28 @@ RUN if [ "$WITH_BINWALK" = "true" ]; then \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
+# Ghidra is optional (spec section 16). Build with --build-arg WITH_GHIDRA=true and pass the
+# release zip's URL and SHA-256 from https://github.com/NationalSecurityAgency/ghidra/releases
+# (GHIDRA_URL, GHIDRA_SHA256). It installs a headless JDK 21 and unpacks Ghidra in /opt/ghidra,
+# where the API finds it. Without it, decompiled code is unavailable and everything else works.
+ARG WITH_GHIDRA=false
+ARG GHIDRA_URL=
+ARG GHIDRA_SHA256=
+RUN if [ "$WITH_GHIDRA" = "true" ]; then \
+        if [ -z "$GHIDRA_URL" ] || [ -z "$GHIDRA_SHA256" ]; then \
+            echo "WITH_GHIDRA=true needs GHIDRA_URL and GHIDRA_SHA256" >&2; exit 1; \
+        fi \
+        && apt-get update \
+        && apt-get install -y --no-install-recommends openjdk-21-jdk-headless curl unzip \
+        && curl -fsSL -o /tmp/ghidra.zip "$GHIDRA_URL" \
+        && echo "$GHIDRA_SHA256  /tmp/ghidra.zip" | sha256sum -c - \
+        && unzip -q /tmp/ghidra.zip -d /opt \
+        && mv /opt/ghidra_* /opt/ghidra \
+        && rm /tmp/ghidra.zip \
+        && apt-get purge -y curl unzip && apt-get autoremove -y \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # Runtime dependencies are pinned in requirements.txt. The application runs from /app,
 # so migrations (alembic.ini, migrations/) are found next to the code.
 COPY requirements.txt ./

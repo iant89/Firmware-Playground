@@ -17,6 +17,7 @@ code and output hash.
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -28,12 +29,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis import registry
 from app.analysis.cache import AnalysisCache
+from app.analysis.code import ARCHES, DETECTED
 from app.analysis.sandbox import AnalysisLimits, Task, TaskOutcome, run_tasks
 from app.config import Settings
 from app.db.models import AnalysisResultRow, ArtifactRow, JobRow
 from app.ids import new_id, now_ms
 from app.jobs.discovery import clean
-from app.jobs.runner import ANALYZE_ARTIFACT_TOOL, ANALYZE_FIRMWARE_TOOL, DISCOVERY_TOOL, JobContext, JobFailed, JobRunner
+from app.jobs.runner import (
+    ANALYZE_ARTIFACT_TOOL,
+    ANALYZE_FIRMWARE_TOOL,
+    DISCOVERY_TOOL,
+    GHIDRA_TOOL,
+    JobContext,
+    JobFailed,
+    JobRunner,
+)
+from app.tools import ghidra as ghidra_tool
+from app.tools.ghidra import Ghidra, GhidraError, GhidraLimits
 
 ARCH_SOURCES = ("elf-analyzer", "binary-metadata")
 
@@ -45,6 +57,8 @@ class WorkItem:
     storage_path: str
     analyzer: registry.Analyzer
     config: dict[str, Any]
+    file_type: str | None = None
+    architecture: str | None = None
 
     @property
     def key(self) -> str:
@@ -56,10 +70,30 @@ class AnalysisService:
         self.settings = settings
         self.runner = runner
         self.cache = AnalysisCache(settings.data_dir)
+        # Tool discovery for Ghidra (spec section 34). Missing Ghidra only makes the Ghidra analyzer unavailable.
+        if settings.ghidra_enabled:
+            self.ghidra = Ghidra.detect(settings.ghidra_install_dir, settings.ghidra_java_home)
+        else:
+            self.ghidra = Ghidra(None, None, None, None, problem="Disabled by FP_GHIDRA_ENABLED=false.")
+        registry.set_external("ghidra", self.ghidra.label)
+        runner.add_lane("ghidra", [GHIDRA_TOOL], settings.ghidra_workers)
         runner.handlers[ANALYZE_FIRMWARE_TOOL] = self.run_plan
         runner.handlers[ANALYZE_ARTIFACT_TOOL] = self.run_manual
+        runner.handlers[GHIDRA_TOOL] = self.run_manual
         if settings.auto_analysis:
             runner.after_complete.setdefault(DISCOVERY_TOOL, []).append(self.queue_after_discovery)
+
+    @property
+    def ghidra_limits(self) -> GhidraLimits:
+        s = self.settings
+        return GhidraLimits(
+            timeout_s=s.ghidra_timeout_s,
+            analysis_timeout_s=s.ghidra_analysis_timeout_s,
+            max_memory=s.ghidra_max_memory,
+            cpus=s.ghidra_cpus,
+            max_output_bytes=s.ghidra_max_output_bytes,
+            cpu_seconds=max(s.ghidra_timeout_s * max(s.ghidra_cpus, 1), 60),
+        )
 
     @property
     def limits(self) -> AnalysisLimits:
@@ -101,16 +135,39 @@ class AnalysisService:
                 if not is_root and len(items) >= limit:
                     skipped += 1
                     continue
-                items.append(WorkItem(row.id, row.sha256 or "", row.storage_path or "", analyzer, analyzer.clean_config(None)))
+                items.append(WorkItem(row.id, row.sha256 or "", row.storage_path or "", analyzer, analyzer.clean_config(None), row.file_type, row.architecture))
         context.log(f"Analysis plan: {len(items)} analyzer runs over {len({i.artifact_id for i in items})} artifacts")
         if skipped:
             context.log(f"Plan capped at {limit} runs; {skipped} more were skipped (FP_ANALYSIS_AUTO_MAX_ARTIFACTS)")
         stats = await self.execute(context, items)
+        queued = await self._queue_ghidra(context, rows)
         extra = f" {skipped} skipped by the plan limit." if skipped else ""
+        if queued:
+            extra += f" Ghidra queued for {queued} executables."
         return (
             f"{stats['complete']} analyses complete ({stats['cached']} from cache, {stats['ran']} run), "
             f"{stats['failed']} failed.{extra}"
         )
+
+    async def _queue_ghidra(self, context: JobContext, rows: list[ArtifactRow]) -> int:
+        """FP_GHIDRA_AUTO: queue Ghidra for ELF executables after the automatic plan, one job per distinct file."""
+        analyzer = registry.ANALYZERS["ghidra"]
+        if not self.settings.ghidra_auto or not analyzer.available():
+            return 0
+        config = analyzer.clean_config(None)
+        seen: set[str] = set()
+        queued = 0
+        for row in rows:
+            if queued >= self.settings.ghidra_auto_max:
+                break
+            if row.file_type != "ELF" or not row.sha256 or row.sha256 in seen:
+                continue
+            seen.add(row.sha256)
+            if self.cache.has(registry.cache_key(row.sha256, analyzer, config)):
+                continue
+            await self.runner.enqueue(context.project_id, row.id, GHIDRA_TOOL, {"analyzers": ["ghidra"], "config": {}, "force": False, "trigger": "automatic"})
+            queued += 1
+        return queued
 
     async def run_manual(self, context: JobContext, artifact: ArtifactRow) -> str:
         if not artifact.storage_path or not artifact.sha256:
@@ -122,7 +179,11 @@ class AnalysisService:
             analyzer = registry.get(name)
             if not analyzer.can_process(artifact.file_type, True):
                 raise JobFailed(f"{analyzer.title} does not support {artifact.file_type or 'this'} artifacts")
-            items.append(WorkItem(artifact.id, artifact.sha256, artifact.storage_path, analyzer, analyzer.clean_config(configs.get(name))))
+            if analyzer.runner == "ghidra" and context.tool != GHIDRA_TOOL:
+                raise JobFailed("Ghidra runs in its own job; start it on its own")
+            items.append(
+                WorkItem(artifact.id, artifact.sha256, artifact.storage_path, analyzer, analyzer.clean_config(configs.get(name)), artifact.file_type, artifact.architecture)
+            )
         force = bool(context.params.get("force"))
         stats = await self.execute(context, items, force=force)
         if stats["failed"] and not stats["complete"]:
@@ -156,8 +217,15 @@ class AnalysisService:
         total = len(to_run)
         done = 0
 
+        ghidra_items = {k: i for k, i in to_run.items() if i.analyzer.runner == "ghidra"}
+        to_run = {k: i for k, i in to_run.items() if i.analyzer.runner != "ghidra"}
+        for key, item in ghidra_items.items():
+            await self._execute_ghidra(context, key, item, started, rows, stats)
+            done += 1
+            context.report(done / max(total, 1))
+
         if to_run:
-            context.log(f"Running {total} analyses in the sandbox")
+            context.log(f"Running {len(to_run)} analyses in the sandbox")
             work = Path(tempfile.mkdtemp(prefix="analysis-", dir=files.project_dir(context.project_id)))
             tasks = []
             for key, item in to_run.items():
@@ -213,6 +281,46 @@ class AnalysisService:
         stats["failed"] = sum(1 for r in rows if r["status"] == "failed")
         await self._save(context.project_id, rows)
         return stats
+
+    async def _execute_ghidra(self, context: JobContext, key: str, item: WorkItem, started: int, rows: list[dict[str, Any]], stats: dict[str, Any]) -> None:
+        """Runs Ghidra headless on one file (spec section 16) and stores the normalized export like any other result."""
+        files = self.runner.files
+        group = [item]
+        task_started = now_ms()
+        language = base = None
+        if item.file_type not in ("ELF", "PE"):
+            arch = item.config.get("arch", "auto")
+            if arch == "auto":
+                arch = DETECTED.get(item.architecture or "")
+            if not arch or arch not in ARCHES:
+                error = "the architecture of this raw image is unknown; choose one and run Ghidra again"
+                rows.append(self._row(context, item, status="failed", cached=False, started=task_started, ended=now_ms(), exit_code=None, error=error))
+                stats["errors"].append(f"Ghidra: {error}")
+                return
+            language, base = ARCHES[arch].ghidra, int(item.config.get("base_address") or 0)
+        work = Path(tempfile.mkdtemp(prefix="ghidra-", dir=files.project_dir(context.project_id)))
+        context.log(f"Ghidra {self.ghidra.version}: importing and analyzing (timeout {self.settings.ghidra_timeout_s} s)")
+        try:
+            path = files.resolve(context.project_id, item.storage_path)
+            raw, record = await asyncio.to_thread(ghidra_tool.run, self.ghidra, path, work, item.config, self.ghidra_limits, language=language, base=base)
+            result = ghidra_tool.normalize(raw, ghidra_label=self.ghidra.label, record=record)
+            data = json.dumps(result, separators=(",", ":"), allow_nan=False).encode()
+            if len(data) > self.settings.analysis_max_result_bytes:
+                raise GhidraError(f"result is {len(data):,} bytes, over the {self.settings.analysis_max_result_bytes:,} byte limit; lower decompile_limit")
+            output_hash = await asyncio.to_thread(self.cache.put_raw, key, data)
+            summary = item.analyzer.summarize(result)
+        except (GhidraError, ValueError, OSError) as exc:
+            error = str(exc)[:500]
+            context.log(f"Ghidra failed: {error}")
+            rows.append(self._row(context, item, status="failed", cached=False, started=task_started, ended=now_ms(), exit_code=None, error=error))
+            stats["errors"].append(f"Ghidra: {error}")
+            return
+        finally:
+            await asyncio.to_thread(shutil.rmtree, work, True)
+        context.log(f"Ghidra finished in {record.seconds:.1f} s: {result['counts']['functions']} functions, {result['counts']['decompiled']} decompiled")
+        for member in group:
+            rows.append(self._row(context, member, status="complete", cached=False, started=task_started, ended=now_ms(), exit_code=record.exit_code, output_hash=output_hash, summary=summary))
+        stats["ran"] += 1
 
     def _row(
         self,

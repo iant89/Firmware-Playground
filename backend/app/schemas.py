@@ -307,3 +307,168 @@ class ProjectAnalysisRow(BaseModel):
     file_type: str | None
     size: int | None
     result: AnalysisResultOut
+
+
+# --- Phase 4: reverse engineering -------------------------------------------------------
+# Addresses are hex strings ("0x401000"): JavaScript numbers cannot hold every 64-bit address.
+
+
+class CodeRegionOut(BaseModel):
+    name: str
+    start: str
+    end: str
+    offset: int
+    executable: bool
+
+
+class CodeSourceOut(BaseModel):
+    """One code-analysis provider for this artifact: Capstone (`disassembly`) or Ghidra."""
+
+    analyzer: str
+    title: str
+    available: bool
+    problem: str | None = None
+    result: "AnalysisResultOut | None" = None
+
+
+class CodeOverviewOut(BaseModel):
+    source: str | None  # the provider whose functions and references are shown: disassembly | ghidra | None (nothing yet)
+    sources: list[CodeSourceOut]
+    arch: str | None = None
+    arch_label: str | None = None
+    bits: int | None = None
+    endianness: str | None = None
+    entry: str | None = None
+    image_base: str | None = None
+    language: str | None = None
+    regions: list[CodeRegionOut] = []
+    counts: dict[str, Any] = {}
+    truncated: list[str] = []
+    warnings: list[str] = []
+
+
+class FunctionOut(BaseModel):
+    address: str
+    name: str
+    end: str
+    size: int
+    kind: str
+    thunk_for: str | None = None
+    thumb: bool = False
+    blocks: int
+    instructions: int | None = None
+    calls: int
+    callers: int
+    decompiled: bool = False
+    signature: str | None = None
+    source: str | None = None
+    error: str | None = None
+
+
+class FunctionPageOut(BaseModel):
+    source: str
+    total: int
+    matched: int
+    offset: int
+    items: list[FunctionOut]
+
+
+class SymbolOut(BaseModel):
+    name: str
+    address: str | None
+    size: int | None = None
+    type: str
+    binding: str | None = None
+    section: str | None = None
+    source: str
+    is_function: bool = False
+
+
+class SymbolPageOut(BaseModel):
+    source: str
+    total: int
+    matched: int
+    offset: int
+    types: dict[str, int]
+    items: list[SymbolOut]
+
+
+class XrefOut(BaseModel):
+    source: str  # from address
+    target: str
+    kind: str  # call | jump | data
+    source_function: str | None = None
+    source_function_address: str | None = None
+    target_label: str | None = None
+    string: str | None = None
+
+
+class XrefPageOut(BaseModel):
+    address: str
+    label: str | None
+    direction: str
+    total: int
+    items: list[XrefOut]
+
+
+class BlockOut(BaseModel):
+    start: str
+    end: str
+    successors: list[str]
+
+
+class FunctionDetailOut(BaseModel):
+    function: FunctionOut
+    blocks: list[BlockOut]
+    callers: list[XrefOut]
+    callees: list[XrefOut]
+    strings: list[XrefOut]
+    data: list[XrefOut]
+
+
+class InstructionRefOut(BaseModel):
+    target: str
+    kind: str
+    label: str | None = None
+    string: str | None = None
+
+
+class InstructionOut(BaseModel):
+    address: str
+    offset: int | None
+    size: int
+    bytes: str
+    mnemonic: str
+    operands: str
+    kind: str | None = None
+    target: str | None = None
+    target_label: str | None = None
+    label: str | None = None
+    block_start: bool = False
+    xrefs: int = 0
+    refs: list[InstructionRefOut] = []
+
+
+class ListingOut(BaseModel):
+    source: str
+    arch: str
+    thumb: bool
+    address: str
+    function: FunctionOut | None
+    previous: FunctionOut | None
+    next: FunctionOut | None
+    instructions: list[InstructionOut]
+    truncated: bool
+
+
+class DecompiledLinkOut(BaseModel):
+    name: str
+    address: str
+
+
+class DecompiledOut(BaseModel):
+    function: FunctionOut
+    code: str | None
+    error: str | None
+    links: list[DecompiledLinkOut]
+    ghidra: str | None

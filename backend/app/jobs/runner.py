@@ -8,7 +8,10 @@ to the WebSocket hub.
 Each job's `tool` picks a handler. Phase 1 has `hash-firmware`; Phase 2 adds
 `discover-firmware`, which is queued automatically after hashing. Phase 3 adds
 `analyze-firmware` (the automatic plan, queued after discovery) and
-`analyze-artifact` (analyzers a user runs on one artifact).
+`analyze-artifact` (analyzers a user runs on one artifact). Phase 4 adds
+`analyze-ghidra`, which runs in its own lane (see `add_lane`): a dedicated
+worker with its own queue, so a long Ghidra run never holds up discovery or
+the other analyzers.
 
 Not yet implemented (later phases): retries, priorities, cancellation, timeouts,
 resource limits per job, and job dependencies. Extraction subprocesses do have
@@ -41,6 +44,7 @@ HASH_TOOL = "hash-firmware"
 DISCOVERY_TOOL = "discover-firmware"
 ANALYZE_FIRMWARE_TOOL = "analyze-firmware"
 ANALYZE_ARTIFACT_TOOL = "analyze-artifact"
+GHIDRA_TOOL = "analyze-ghidra"
 PROGRESS_INTERVAL_S = 0.25
 MAX_LOG_LINES = 400
 
@@ -88,6 +92,9 @@ class JobRunner:
         self._files = files
         self._worker_count = workers
         self._queue: asyncio.Queue[str] = asyncio.Queue()
+        # Dedicated lanes: tool -> lane name, lane name -> (queue, worker count).
+        self._lane_of: dict[str, str] = {}
+        self._lanes: dict[str, tuple[asyncio.Queue[str], int]] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self.handlers: dict[str, Handler] = {HASH_TOOL: self._hash}
         self.after_hash: Callable[[str, str], Awaitable[None]] | None = None
@@ -102,9 +109,21 @@ class JobRunner:
     def files(self) -> FileStore:
         return self._files
 
+    def add_lane(self, name: str, tools: list[str], workers: int) -> None:
+        """Jobs of these tools go to their own queue, served by `workers` dedicated workers. Call before `start`."""
+        self._lanes[name] = (asyncio.Queue(), max(1, workers))
+        for tool in tools:
+            self._lane_of[tool] = name
+
+    def _queue_for(self, tool: str | None) -> asyncio.Queue[str]:
+        lane = self._lane_of.get(tool or "")
+        return self._lanes[lane][0] if lane else self._queue
+
     async def start(self) -> None:
         await self._recover()
-        self._tasks = [asyncio.create_task(self._worker(), name=f"job-worker-{i}") for i in range(self._worker_count)]
+        self._tasks = [asyncio.create_task(self._worker(self._queue), name=f"job-worker-{i}") for i in range(self._worker_count)]
+        for lane, (queue, count) in self._lanes.items():
+            self._tasks += [asyncio.create_task(self._worker(queue), name=f"{lane}-worker-{i}") for i in range(count)]
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -114,8 +133,8 @@ class JobRunner:
                 await task
         self._tasks = []
 
-    async def submit(self, job_id: str) -> None:
-        await self._queue.put(job_id)
+    async def submit(self, job_id: str, tool: str | None = None) -> None:
+        await self._queue_for(tool).put(job_id)
 
     async def enqueue(self, project_id: str, artifact_id: str, tool: str, params: dict[str, Any] | None = None) -> JobRow:
         """Creates a queued job row and submits it."""
@@ -134,7 +153,7 @@ class JobRunner:
             session.add(job)
             await session.commit()
         await self._publish(job.id)
-        await self.submit(job.id)
+        await self.submit(job.id, tool)
         return job
 
     async def _recover(self) -> None:
@@ -145,14 +164,14 @@ class JobRunner:
                 .where(JobRow.status == "running")
                 .values(status="failed", ended_at=now_ms(), error="Interrupted by a server restart")
             )
-            queued = (await session.scalars(select(JobRow.id).where(JobRow.status == "queued"))).all()
+            queued = (await session.execute(select(JobRow.id, JobRow.tool).where(JobRow.status == "queued").order_by(JobRow.created_at))).all()
             await session.commit()
-        for job_id in queued:
-            await self._queue.put(job_id)
+        for job_id, tool in queued:
+            await self._queue_for(tool).put(job_id)
 
-    async def _worker(self) -> None:
+    async def _worker(self, queue: asyncio.Queue[str]) -> None:
         while True:
-            job_id = await self._queue.get()
+            job_id = await queue.get()
             try:
                 await self._run(job_id)
             except Exception:  # keep the worker alive; the job itself is marked failed below

@@ -27,7 +27,7 @@ ANY = None  # supports every artifact that has stored content
 @dataclass(frozen=True)
 class ConfigField:
     name: str
-    kind: str  # int | choice-list
+    kind: str  # int | choice | choice-list
     default: Any
     minimum: int | None = None
     maximum: int | None = None
@@ -50,6 +50,12 @@ class Analyzer:
     # Which artifacts the automatic plan runs this on: "root" (the firmware image), "types" (supported types), or "never".
     auto: str = "never"
     auto_types: frozenset[str] = field(default_factory=frozenset)
+    # Where it runs: "sandbox" (the Python analysis worker) or "ghidra" (the dedicated Ghidra worker lane).
+    runner: str = "sandbox"
+    # External programs it needs, found by tool discovery at startup (see `set_external`).
+    externals: tuple[str, ...] = ()
+    # Internal helpers (the listing view's disassembler) are not listed by the API and never scheduled.
+    hidden: bool = False
 
     def can_process(self, file_type: str | None, has_content: bool) -> bool:
         if not has_content:
@@ -73,6 +79,9 @@ class Analyzer:
                     raise ValueError(f"{self.name}: {f.name} must be an integer")
                 if (f.minimum is not None and value < f.minimum) or (f.maximum is not None and value > f.maximum):
                     raise ValueError(f"{self.name}: {f.name} must be between {f.minimum} and {f.maximum}")
+            elif f.kind == "choice":
+                if value not in f.choices:
+                    raise ValueError(f"{self.name}: {f.name} must be one of {', '.join(f.choices)}")
             elif f.kind == "choice-list":
                 if not isinstance(value, list) or not value or any(v not in f.choices for v in value):
                     raise ValueError(f"{self.name}: {f.name} must be a non-empty list of {', '.join(f.choices)}")
@@ -84,10 +93,15 @@ class Analyzer:
         parts = []
         for package in self.packages:
             parts.append(f"{package} {package_version(package) or 'missing'}")
+        for tool in self.externals:
+            parts.append(f"{tool} {EXTERNAL_VERSIONS.get(tool) or 'missing'}")
         return "; ".join(parts) or "builtin"
 
     def available(self) -> bool:
-        return all(package_version(p) for p in self.packages)
+        return all(package_version(p) for p in self.packages) and all(EXTERNAL_VERSIONS.get(t) for t in self.externals)
+
+    def missing(self) -> list[str]:
+        return [p for p in self.packages if not package_version(p)] + [t for t in self.externals if not EXTERNAL_VERSIONS.get(t)]
 
     def function(self) -> Callable[..., dict[str, Any]]:
         module, func = self.entry.split(":")
@@ -100,6 +114,14 @@ class Analyzer:
         return getattr(import_module(module), func)(result)
 
 
+# Versions of external programs (Ghidra), filled in by tool discovery when the API starts. Missing means not installed.
+EXTERNAL_VERSIONS: dict[str, str | None] = {}
+
+
+def set_external(name: str, version: str | None) -> None:
+    EXTERNAL_VERSIONS[name] = version
+
+
 @cache
 def package_version(name: str) -> str | None:
     try:
@@ -109,6 +131,13 @@ def package_version(name: str) -> str | None:
 
 
 EXECUTABLE_TYPES = frozenset({"ELF", "PE", "MACH-O", "BINARY", "FIRMWARE", "COMPRESSED"})
+CODE_TYPES = frozenset({"ELF", "BINARY", "FIRMWARE"})
+ARCH_CHOICES = ("auto", "arm-le", "arm-be", "thumb-le", "arm64", "mips32-be", "mips32-le", "mips64-be", "mips64-le", "x86", "x86-64",
+                "ppc32-be", "ppc64-be", "ppc64-le", "riscv32", "riscv64", "sh-le", "sh-be", "sparc", "sparc64")  # fmt: skip
+RAW_CODE_CONFIG = (
+    ConfigField("arch", "choice", "auto", choices=ARCH_CHOICES, description="Architecture of a raw image. ELF files use their header."),
+    ConfigField("base_address", "int", 0, 0, (1 << 64) - 1, description="Load address of a raw image. ELF files use their segments."),
+)
 
 ANALYZERS: dict[str, Analyzer] = {
     a.name: a
@@ -168,6 +197,50 @@ ANALYZERS: dict[str, Analyzer] = {
             auto="root",
         ),
         Analyzer(
+            name="disassembly",
+            title="Disassembly",
+            version="1.0.0",
+            description="Capstone recursive-descent disassembly: functions, basic blocks, calls, imports through the PLT and GOT, "
+            "cross-references and the strings code refers to.",
+            entry="app.analysis.code:analyze_code",
+            summary="app.analysis.code_summary:summarize",
+            produces=("Functions", "Basic blocks", "Symbols", "Imports", "Cross references", "Referenced strings", "Disassembly"),
+            supports=CODE_TYPES,
+            packages=("capstone", "pyelftools"),
+            config=(*RAW_CODE_CONFIG, ConfigField("max_instructions", "int", 1_000_000, 1000, 2_000_000, description="Stop after this many instructions.")),
+            auto="types",
+            auto_types=frozenset({"ELF"}),
+        ),
+        Analyzer(
+            name="ghidra",
+            title="Ghidra",
+            version="1.0.0",
+            description="Ghidra headless analysis in a dedicated worker: functions, symbols, strings, cross-references, "
+            "control flow and decompiled C.",
+            entry="app.tools.ghidra:run_ghidra",
+            summary="app.analysis.code_summary:summarize",
+            produces=("Functions", "Symbols", "Strings", "Cross references", "Control flow", "Decompiled code"),
+            supports=frozenset({"ELF", "PE", "BINARY", "FIRMWARE"}),
+            externals=("ghidra",),
+            runner="ghidra",
+            config=(
+                *RAW_CODE_CONFIG,
+                ConfigField("decompile_limit", "int", 2000, 0, 20000, description="Decompile at most this many functions (largest call count first)."),
+                ConfigField("decompile_timeout", "int", 30, 5, 600, description="Seconds allowed for each function."),
+            ),
+        ),
+        Analyzer(
+            name="disassembly-window",
+            title="Disassembly window",
+            version="1.0.0",
+            description="Decodes a bounded byte range for the listing view.",
+            entry="app.analysis.code:disassemble_window",
+            summary=None,
+            produces=("Instructions",),
+            packages=("capstone",),
+            hidden=True,
+        ),
+        Analyzer(
             name="sqlite-viewer",
             title="SQLite viewer",
             version="1.0.0",
@@ -188,15 +261,19 @@ def get(name: str) -> Analyzer:
         raise ValueError(f"unknown analyzer {name!r}") from None
 
 
+def visible() -> list[Analyzer]:
+    return [a for a in ANALYZERS.values() if not a.hidden]
+
+
 def applicable(file_type: str | None, has_content: bool) -> list[Analyzer]:
     """Analyzers that can process an artifact of this type."""
-    return [a for a in ANALYZERS.values() if a.can_process(file_type, has_content)]
+    return [a for a in visible() if a.can_process(file_type, has_content)]
 
 
 def automatic(file_type: str | None, has_content: bool, *, is_root: bool) -> list[Analyzer]:
     """Analyzers the automatic plan runs on this artifact."""
     out = []
-    for a in ANALYZERS.values():
+    for a in visible():
         if not a.can_process(file_type, has_content):
             continue
         if (is_root and "root" in a.auto) or ("types" in a.auto and (file_type or "") in a.auto_types):

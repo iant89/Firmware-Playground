@@ -274,5 +274,5 @@ async def list_signature_hits(
 @router.get("/tools", response_model=list[ToolOut])
 async def list_tools(request: Request) -> list[ToolOut]:
     """Installed analysis tools and versions (spec section 34). Optional tools may be missing."""
-    tools = discover_tools(request.app.state.discovery.binwalk)
+    tools = discover_tools(request.app.state.discovery.binwalk, request.app.state.analysis.ghidra)
     return [ToolOut(**tool.__dict__) for tool in tools]

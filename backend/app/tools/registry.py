@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from app import __version__
 from app.tools.binwalk import Binwalk
+from app.tools.ghidra import Ghidra
 
 
 @dataclass
@@ -28,8 +29,9 @@ def _package_version(name: str) -> str | None:
         return None
 
 
-def discover_tools(binwalk: Binwalk) -> list[ToolInfo]:
+def discover_tools(binwalk: Binwalk, ghidra: Ghidra | None = None) -> list[ToolInfo]:
     squashfs = _package_version("PySquashfsImage")
+    capstone = _package_version("capstone")
     lief = _package_version("lief")
     pyelftools = _package_version("pyelftools")
     return [
@@ -80,6 +82,27 @@ def discover_tools(binwalk: Binwalk) -> list[ToolInfo]:
             required=False,
             capabilities=["elf", "dwarf"],
             note="Second ELF parser: header cross-check, ABI flags, symbol tables, debug info, string sections.",
+        ),
+        ToolInfo(
+            id="capstone",
+            name="Capstone",
+            kind="python",
+            installed=capstone is not None,
+            version=capstone,
+            required=False,
+            capabilities=["disassembly", "functions", "cross-references"],
+            note="Disassembler for the Code view: ARM, AArch64, MIPS, x86, PowerPC, RISC-V, SuperH, SPARC. Runs in the sandboxed analysis worker.",
+        ),
+        ToolInfo(
+            id="ghidra",
+            name="Ghidra",
+            kind="external",
+            installed=bool(ghidra and ghidra.available),
+            version=ghidra.label if ghidra else None,
+            required=False,
+            capabilities=["decompilation", "functions", "symbols", "strings", "cross-references", "control-flow"],
+            note=(f"Headless, in a dedicated worker. {ghidra.install_dir}" if ghidra and ghidra.available else (ghidra.problem if ghidra else None))
+            or "Optional. Without it, the Code view uses Capstone and decompiled code is not available.",
         ),
         ToolInfo(
             id="binwalk",

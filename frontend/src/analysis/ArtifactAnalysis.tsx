@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from '@enterprise-ui/react';
 import type { Artifact, EntropyData } from '../lib/api';
 import { viewerFor } from '../lib/binary';
+import { CodeView } from './CodeView';
 import { ElfView } from './ElfView';
 import { EntropyView } from './EntropyView';
 import { HexViewer, type HexJump } from './HexViewer';
@@ -20,10 +21,13 @@ interface Props {
 }
 
 const VIEWER_LABELS = { json: 'JSON', image: 'Image', sqlite: 'Database', text: 'Text' } as const;
+/** File types the code analyzers (Capstone, Ghidra) accept. */
+const CODE_TYPES = new Set(['ELF', 'BINARY', 'FIRMWARE']);
 
 /**
- * Every view of one artifact (spec sections 12, 14, 17 to 19, 55): details, a dedicated viewer where one
- * fits, hex, entropy, strings, ELF and binary metadata. Offsets anywhere open the hex viewer.
+ * Every view of one artifact (spec sections 12, 14 to 19, 55): details, a dedicated viewer where one
+ * fits, hex, ELF, code (disassembly, decompiled code, functions, symbols, references), strings, entropy and
+ * binary metadata. Offsets anywhere open the hex viewer.
  */
 export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 'Details', onOpenArtifact }: Props) {
   const [tab, setTab] = useState('details');
@@ -44,6 +48,7 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
 
   const viewer = viewerFor(artifact.file_type, artifact.name);
   const isElf = artifact.file_type === 'ELF';
+  const hasCode = CODE_TYPES.has(artifact.file_type ?? '');
   const size = artifact.size ?? 0;
 
   return (
@@ -53,6 +58,7 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
         {viewer && <Tab value="view">{VIEWER_LABELS[viewer]}</Tab>}
         <Tab value="hex">Hex</Tab>
         {isElf && <Tab value="elf">ELF</Tab>}
+        {hasCode && <Tab value="code">Code</Tab>}
         <Tab value="strings">Strings</Tab>
         <Tab value="entropy">Entropy</Tab>
         <Tab value="metadata">Metadata</Tab>
@@ -80,6 +86,7 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
         )}
       </TabPanel>
       {isElf && <TabPanel value="elf">{tab === 'elf' && <ElfView projectId={projectId} artifactId={artifact.id} onJump={openHex} />}</TabPanel>}
+      {hasCode && <TabPanel value="code">{tab === 'code' && <CodeView projectId={projectId} artifactId={artifact.id} onJumpHex={openHex} />}</TabPanel>}
       <TabPanel value="strings">{tab === 'strings' && <StringsView projectId={projectId} artifactId={artifact.id} onJump={openHex} />}</TabPanel>
       <TabPanel value="entropy">{tab === 'entropy' && <EntropyView projectId={projectId} artifactId={artifact.id} onJump={openHex} />}</TabPanel>
       <TabPanel value="metadata">{tab === 'metadata' && <MetadataView projectId={projectId} artifactId={artifact.id} />}</TabPanel>
