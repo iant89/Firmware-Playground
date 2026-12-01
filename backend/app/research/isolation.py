@@ -42,11 +42,13 @@ def _check(name: str, ok: bool, detail: str, required: bool = True) -> dict[str,
     return {"name": name, "ok": bool(ok), "detail": detail, "required": required}
 
 
-def check_network(net_dir: Path = Path("/sys/class/net")) -> dict[str, Any]:
+def check_network(dev_file: Path = Path("/proc/self/net/dev")) -> dict[str, Any]:
+    # /proc/self/net follows this process's network namespace (sysfs would show the mount's namespace instead).
     try:
-        interfaces = sorted(n for n in os.listdir(net_dir) if n != "lo")
+        lines = dev_file.read_text().splitlines()[2:]
+        interfaces = sorted(n for n in (line.split(":", 1)[0].strip() for line in lines if ":" in line) if n and n != "lo")
     except OSError:
-        interfaces = []
+        interfaces = ["unknown"]
     reachable = False
     probe = "no route"
     try:

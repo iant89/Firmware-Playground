@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 7 advanced research foundation in review).
 
 ---
 
@@ -204,13 +204,39 @@ Not done in Phase 5, and why:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| QEMU | Not started | |
-| Firmware emulation | Not started | |
-| Dynamic analysis | Not started | |
-| GDB | Not started | |
-| Syscall tracing | Not started | |
-| Symbolic execution | Not started | |
-| Vulnerability detection | Not started | |
+| QEMU | Done | User-mode emulation in the isolated research worker (`backend/app/research/`, `backend/Dockerfile.research`, Compose service `research-worker` in the `research` profile). The QEMU target comes from the ELF header (ARM, AArch64, MIPS o32/n32/64, x86, PowerPC, RISC-V, SuperH, SPARC, m68k, MicroBlaze, Xtensa, OpenRISC). Installed targets and the QEMU version are found by the worker and reported through its heartbeat to `/api/tools` and the Research tab (section 34). Without the worker, everything else works and the UI explains how to start it. |
+| Firmware emulation | Partial | One program at a time from the firmware's own extracted root filesystem (`qemu -L`), with arguments, environment and standard input. Full-system emulation (booting the extracted kernel with its init) is not started: it needs a kernel and machine model per board and NVRAM emulation (Firmadyne/FirmAE-style). That is a large job of its own. |
+| Dynamic analysis | Partial | Output, exit status, signals and a behaviour summary per run, with findings from what the program did (`dynamic:*`, source `emulation`). The run detail view and the Research tab list runs and findings. Network simulation is not started: the worker has no network by design, so programs can bind but nothing can reach them. A loopback-only client inside the worker would be the next step. |
+| GDB | Partial | Batch sessions through QEMU's GDB stub and `gdb-multiarch` (driver in `backend/app/research/gdb_driver.py`). Breakpoints are given by address or symbol name, PIE binaries are rebased, and each stop records registers, a backtrace and the stack. Interactive debugging (stepping from the browser) is not started: it needs a live GDB session relayed over the spool, which this foundation does not have. |
+| Syscall tracing | Done | QEMU `-strace` log parsed into events (bounded) and a summary: files, missing files, writes, devices, sockets and ports, program starts, process calls, signals. There is a filterable, paged syscall list per run. |
+| Symbolic execution | Not started | Left out of this phase on purpose, after a scope check with Ian. The worker's task protocol takes new task kinds, so it can be added later behind the same isolation. |
+| Vulnerability detection | Not started | Left out of this phase on purpose, after a scope check with Ian. The behaviour findings from emulation cover the observable side (ports, shell commands, sensitive files, crashes) only. |
+
+Isolation (spec section 36, "a stronger isolation boundary than normal static analysis"):
+
+- The worker is its own container: `network_mode: none`, `read_only`, `cap_drop: ALL`, `no-new-privileges`, uid 10001, `pids_limit`, `mem_limit`, `cpus`, tmpfs for scratch space, and no project data volume. The API stages each run's inputs into the spool volume, which is the only thing the two containers share. The static analyzers, by contrast, run as rlimited processes inside the API container, which has a network.
+- The worker checks its own boundary at startup and every 2 seconds: no network interface besides loopback (read from its own network namespace) and no route out, not root, no capabilities, `no_new_privs`, and no writable project data. It publishes the result in its heartbeat and refuses every task while a required check fails. The API refuses to queue runs (HTTP 409) while the heartbeat is missing, older than 15 s, or failing. No setting turns this off.
+- Each run starts QEMU through `launcher.py`. It applies rlimits (CPU, data segment, file size, open files, processes, no core dumps) and installs a seccomp filter that fails every `execve`/`execveat` from the emulated program. Without it, QEMU passes a guest `system("/bin/sh")` to the host. This was confirmed here: it ran the worker's own shell until the filter was added. Where the kernel has Landlock, file access is also limited to the run's workspace plus read-only system directories. The worker is a child subreaper, so after a run or a time limit it kills every process the run left behind. The workspace is deleted afterwards.
+- The API reads worker output as untrusted: no symlinks followed in the spool, size limits on every file, and task ids checked.
+
+Phase 7 checks:
+
+- Backend: 15 tests in `tests/test_research.py`. They cover the isolation checks, the spool (round trip, symlink and size refusals), QEMU target mapping, root filesystem building against path traversal and escaping links, syscall parsing and behaviour findings, and the worker with real QEMU 8.2.2 and GDB 15.1 on a new freestanding AArch64 fixture (`tests/fixtures/elf/research-a64`, source alongside). The worker tests cover the trace, the blocked `/bin/sh`, the time limit on an endless loop, refusal when not isolated, and GDB breakpoints. API tests cover refusal without an isolated worker, input validation (including `QEMU_*` variables and GDB command injection), a full run with findings and syscall filters, re-runs replacing findings, and cancellation. QEMU and GDB tests skip when the tools are missing.
+- A manual run of the real worker as `nobody` in an empty network namespace, with no capabilities and `no_new_privs`: every required check passed with no stand-in, QEMU ran under seccomp and Landlock v7, and the guest's `/bin/sh` was refused.
+- Frontend: 63 Vitest tests (7 new), typecheck and build.
+
+Open for Phase 7 (needs Ian locally):
+
+- `docker compose --profile research up --build`: check that the worker image builds (Debian `qemu-user` and `gdb-multiarch`), that the Research tab shows every isolation check passing, and that a run on a real firmware binary completes. Docker could not run here.
+- Whether Docker's default seccomp profile allows Landlock on your Docker version. If not, the run shows "File access: unavailable" and still runs under the other limits. Landlock is best effort, not required.
+- A real vendor root filesystem: dynamically linked uClibc/musl binaries need their loader and libraries from the extracted root, which the tests (a static binary) do not cover.
+
+Not done in Phase 7, and why:
+
+- **Symbolic execution and vulnerability detection**: Not started, by agreement with Ian (see the table).
+- **Full-system emulation, network simulation, interactive GDB**: Not started (see the table). The worker's task protocol takes new task kinds, so these fit behind the same boundary.
+- **gVisor or a VM boundary**: Not done. The spec prefers a container or a VM. A container with no network and no privileges is used. Compose could add `runtime: runsc` for gVisor where it is installed, but that is not tested here.
+- **QEMU's fallback to host paths**: QEMU user mode reads a host file when the firmware root lacks it. Landlock and the worker container (which has no project data and nothing secret) keep this harmless, but on kernels without Landlock the guest can read the worker image's own system files.
 
 ## Phase 8: Performance
 
@@ -230,4 +256,4 @@ Not done in Phase 5, and why:
 - **`artifacts.path` changed meaning in Phase 2.** It is now the virtual path (`/router.bin`, `/usr/sbin/httpd`), as spec section 25 describes. The on-disk location moved to `storage_path`; the migration converts existing rows.
 - **SquashFS through PySquashfsImage (LGPL, pure Python).** Chosen over calling `unsquashfs` so the common case needs no external tool. It runs in the sandboxed extractor process like every other extractor.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
-- **QEMU and other external tools.** Not installed or wired up yet. Their phases come later, so nothing has been skipped there. YARA (`yara-python`) is in the API image since Phase 5 and stays optional at runtime. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.
+- **QEMU and GDB (Phase 7).** Not in the API image at all: they live only in the separate research worker image (`backend/Dockerfile.research`). YARA (`yara-python`) is in the API image since Phase 5 and stays optional at runtime. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.

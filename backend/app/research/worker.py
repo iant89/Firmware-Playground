@@ -1,4 +1,4 @@
-"""The research worker: runs emulation, GDB and symbolic execution tasks behind the isolation boundary.
+"""The research worker: runs emulation and GDB tasks behind the isolation boundary.
 
     python -m app.research.worker --spool /spool [--work /work] [--data /data]
 
@@ -38,7 +38,6 @@ from app.research.spool import Spool
 HERE = Path(__file__).resolve().parent
 LAUNCHER = HERE / "launcher.py"
 GDB_DRIVER = HERE / "gdb_driver.py"
-SYMBOLIC = HERE / "symbolic.py"
 VERSION = "1.0.0"
 HEARTBEAT_S = 2.0
 MAX_CAPTURE = 256 << 10
@@ -46,7 +45,7 @@ SYSTEM_READ = ["/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "
 PR_SET_CHILD_SUBREAPER = 36
 
 
-def discover_tools(angr_python: str) -> dict[str, Any]:
+def discover_tools() -> dict[str, Any]:
     tools: dict[str, Any] = {}
     q = qemu.discover()
     tools["qemu-user"] = {"installed": q.available, "version": q.version, "targets": sorted(q.targets)}
@@ -62,12 +61,6 @@ def discover_tools(angr_python: str) -> dict[str, Any]:
             gdb_version = first.split()[-1] if first else None
     tools["gdb"] = {"installed": bool(gdb and gdb_python), "version": gdb_version, "path": gdb, "multiarch": bool(gdb and "multiarch" in gdb),
                     "note": None if gdb_python or not gdb else "GDB was found without Python support"}  # fmt: skip
-    angr_version = None
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        proc = subprocess.run([angr_python, "-I", "-c", "from importlib.metadata import version; print(version('angr'))"], capture_output=True, timeout=60, check=False)
-        if proc.returncode == 0:
-            angr_version = proc.stdout.decode().strip() or None
-    tools["angr"] = {"installed": angr_version is not None, "version": angr_version}
     return tools
 
 
@@ -125,15 +118,14 @@ class Cancelled(Exception):
 
 
 class Worker:
-    def __init__(self, spool: Spool, work: Path, data: Path, *, angr_python: str | None = None, check=isolation.check) -> None:
+    def __init__(self, spool: Spool, work: Path, data: Path, *, check=isolation.check) -> None:
         self.spool = spool.ensure()
         self.work = work
         self.data = data
-        self.angr_python = angr_python or sys.executable
         self.check = check
         self.id = uuid.uuid4().hex[:12]
         self.started = time.time()
-        self.tools = discover_tools(self.angr_python)
+        self.tools = discover_tools()
         self.qemu = qemu.discover()
         self.report = self.check(self.data)
         self.current: str | None = None
@@ -152,9 +144,20 @@ class Worker:
 
     def serve(self, *, once: bool = False, poll_s: float = 0.25) -> None:
         self.beat(force=True)
+        spool_error = None
         while True:
             self.beat()
-            claimed = self.spool.claim()
+            try:
+                claimed = self.spool.claim()
+            except OSError as exc:  # a spool the worker cannot read must not stop the heartbeat
+                if str(exc) != spool_error:
+                    spool_error = str(exc)
+                    print(f"research worker: cannot read the spool: {exc}", file=sys.stderr, flush=True)
+                if once:
+                    return
+                time.sleep(max(poll_s, 1.0))
+                continue
+            spool_error = None
             if claimed is None:
                 if once:
                     return
@@ -190,8 +193,6 @@ class Worker:
         try:
             if kind == "emulate":
                 return self.emulate(task_id, request, workspace)
-            if kind == "symbolic":
-                return self.symbolic(task_id, request, workspace)
             return {"status": "failed", "error": f"unknown task kind {kind!r}"}
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
@@ -217,6 +218,8 @@ class Worker:
         host_binary = rootfs.host_path(root, guest)
         if not host_binary.is_file() or host_binary.is_symlink():
             host_binary = rootfs.place_binary(blobs, binary["blob"], host_binary if not host_binary.is_symlink() else root / "fp-program")
+        # The program to run must be executable even if the archive recorded no mode for it.
+        os.chmod(host_binary, (host_binary.stat().st_mode & 0o777) | 0o500)
         info = qemu.read_elf(host_binary)
         target = qemu.target_for(info)
         return root, host_binary, guest, info, {"target": target, "rootfs": built}
@@ -274,10 +277,16 @@ class Worker:
                     stdin=subprocess.DEVNULL, stdout=(workspace / "gdb.log").open("wb"), stderr=subprocess.STDOUT, start_new_session=True,
                 )  # fmt: skip
             deadline = time.monotonic() + timeout
+            gdb_ended = None
             while proc.poll() is None:
                 if time.monotonic() > deadline:
                     timed_out = True
                     break
+                # GDB is done (it kills the program at the end); if QEMU is still waiting for it, stop now.
+                if gdb_proc is not None and gdb_proc.poll() is not None:
+                    gdb_ended = gdb_ended or time.monotonic()
+                    if time.monotonic() - gdb_ended > 3:
+                        break
                 if self.spool.cancelled(task_id):
                     cancelled = True
                     break
@@ -334,64 +343,16 @@ class Worker:
             "confinement": {"seccomp": "execve blocked", "filesystem": confinement, "network": "none" if self.report.get("isolated") else "unknown"},
         }
 
-    # --- Symbolic execution -----------------------------------------------------------
-
-    def symbolic(self, task_id: str, request: dict[str, Any], workspace: Path) -> dict[str, Any]:
-        if not self.tools["angr"]["installed"]:
-            return {"status": "failed", "error": "angr is not installed in the research worker"}
-        blobs = self.spool.root / "inputs" / task_id / "blobs"
-        binary = rootfs.place_binary(blobs, request["binary"]["blob"], workspace / "program")
-        cfg = {k: request[k] for k in ("find", "avoid", "start", "stdin_bytes", "argv1_bytes", "printable", "max_active", "max_steps", "timeout_s") if request.get(k) is not None}
-        cfg["binary"] = str(binary)
-        cfg["argv0"] = request["binary"].get("guest_path") or "program"
-        cfg_path, out_path = workspace / "symbolic.json", workspace / "symbolic-out.json"
-        cfg_path.write_text(json.dumps(cfg))
-        limits = request.get("limits") or {}
-        timeout = float(request.get("timeout_s") or 120)
-        rl = {"memory_bytes": int(limits.get("memory_bytes", 4 << 30)), "cpu_seconds": int(timeout) + 30, "file_bytes": 256 << 20, "open_files": 512}
-        self.log(task_id, f"angr {self.tools['angr']['version']}: exploring toward 0x{int(request['find']):x}", 0.1)
-        started = time.monotonic()
-        proc = subprocess.Popen(
-            [sys.executable, "-I", str(HERE.parent / "discovery" / "limited_exec.py"), json.dumps(rl), "--", self.angr_python, "-I", str(SYMBOLIC), str(cfg_path), str(out_path)],
-            cwd=workspace, env={"PATH": "/usr/bin:/bin", "HOME": str(workspace), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"},
-            stdin=subprocess.DEVNULL, stdout=(workspace / "angr.log").open("wb"), stderr=subprocess.STDOUT, start_new_session=True,
-        )  # fmt: skip
-        deadline = started + timeout + 30
-        cancelled = timed_out = False
-        while proc.poll() is None:
-            if time.monotonic() > deadline:
-                timed_out = True
-                break
-            if self.spool.cancelled(task_id):
-                cancelled = True
-                break
-            self.beat()
-            time.sleep(0.1)
-        kill_tree()
-        proc.wait()
-        if cancelled:
-            raise Cancelled()
-        try:
-            out = json.loads(out_path.read_text())
-        except (OSError, ValueError):
-            log_text, _ = _head(workspace / "angr.log", 8000)
-            reason = "time limit" if timed_out else f"exit code {proc.returncode}"
-            return {"status": "failed", "kind": "symbolic", "error": f"angr stopped without a result ({reason})", "log": log_text[-3000:]}
-        if out.get("error"):
-            return {"status": "failed", "kind": "symbolic", "error": out["error"]}
-        return {"status": "complete", "kind": "symbolic", **out, "seconds": round(time.monotonic() - started, 3)}
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--spool", type=Path, default=Path(os.environ.get("FP_RESEARCH_SPOOL", "/spool")))
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("FP_RESEARCH_WORK", tempfile.gettempdir())))
     parser.add_argument("--data", type=Path, default=Path(os.environ.get("FP_DATA_DIR", "/data")), help="Must be absent or read-only here.")
-    parser.add_argument("--angr-python", default=os.environ.get("FP_RESEARCH_ANGR_PYTHON"))
     parser.add_argument("--once", action="store_true", help="Process waiting tasks, then exit.")
     args = parser.parse_args(argv)
     args.work.mkdir(parents=True, exist_ok=True)
-    worker = Worker(Spool(args.spool), args.work, args.data, angr_python=args.angr_python)
+    worker = Worker(Spool(args.spool), args.work, args.data)
     report = worker.report
     print(f"research worker {worker.id}: isolated={report['isolated']} failing={report['failing']}", flush=True)
     for name, tool in worker.tools.items():

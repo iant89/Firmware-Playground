@@ -57,7 +57,7 @@ def stack_words(count, size):
 def main():
     cfg = json.load(open(os.environ["FP_GDB_CONFIG"]))
     out = {"stops": [], "breakpoints": [], "exited": False, "exit_code": None, "bias": 0, "errors": [], "log": []}
-    for setting in ("pagination off", "confirm off", "width 0", "height 0", "print pretty off", "auto-load safe-path /nonexistent"):
+    for setting in ("pagination off", "confirm off", "width 0", "height 0", "print pretty off", "breakpoint pending off", "auto-load safe-path /nonexistent"):
         try:
             run("set " + setting)
         except gdb.error as exc:
@@ -91,9 +91,19 @@ def main():
             out["errors"].append(f"auxv: {exc}"[:200])
     out["bias"] = bias
     for bp in cfg.get("breakpoints", []):
-        spec = f"*{int(bp, 0) + bias:#x}" if re.match(r"^(0x[0-9a-fA-F]+|\d+)$", str(bp)) else str(bp)
+        if re.match(r"^(0x[0-9a-fA-F]+|\d+)$", str(bp)):
+            spec = f"*{int(bp, 0) + bias:#x}"
+        elif re.match(r"^[A-Za-z_.$@][\w.$@]*$", str(bp)):
+            spec = str(bp)
+        else:
+            out["breakpoints"].append({"spec": str(bp)[:80], "location": None, "ok": False, "error": "not an address or a symbol name"})
+            continue
         try:
-            run(f"break {spec}")
+            text = run(f"break {spec}") or ""
+            if "pending" in text.lower() or "no symbol" in text.lower():
+                run("delete $bpnum")
+                out["breakpoints"].append({"spec": str(bp), "location": spec, "ok": False, "error": f"no symbol {spec} in this program"})
+                continue
             out["breakpoints"].append({"spec": str(bp), "location": spec, "ok": True})
         except gdb.error as exc:
             out["breakpoints"].append({"spec": str(bp), "location": spec, "ok": False, "error": str(exc)[:200]})

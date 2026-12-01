@@ -161,3 +161,17 @@ var x = new XMLHttpRequest(); x.open("GET", "/goform/telnetEnable?on=1");
     env = uboot_env({"bootcmd": "bootm 0x9f020000", "bootargs": "console=ttyS0,115200 root=/dev/mtdblock2", "bootdelay": "3", "serverip": "192.168.1.10"})
     kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
     return kernel + b"\xff" * (0x4000 - len(kernel)) + env + b"\xff" * 0x1000 + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096
+
+
+def research_firmware() -> bytes:
+    """A uImage kernel and a gzip'd root filesystem tarball holding the AArch64 research fixture (Phase 7)."""
+    rootfs = tar_bytes(
+        {
+            "bin/research": elf_fixture("research-a64"),
+            "etc/passwd": b"root::0:0:root:/root:/bin/sh\n",
+            "etc/banner": b"Welcome\n",
+        },
+        symlinks={"bin/sh": "/bin/busybox", "sbin/research": "../bin/research"},
+    )
+    kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=22)
+    return kernel + b"\xff" * (0x4000 - len(kernel)) + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096

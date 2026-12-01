@@ -72,7 +72,6 @@ def research_tools(status: dict[str, Any] | None) -> list[ToolInfo]:
         worker,
         tool("qemu-user", "qemu", "QEMU (user mode)", ["emulation", "syscall-tracing"], "Not installed in the research worker image."),
         tool("gdb", "gdb", "GDB", ["debugging", "breakpoints"], "Not installed in the research worker image (gdb-multiarch with Python)."),
-        tool("angr", "angr", "angr", ["symbolic-execution"], "Optional. Build the research worker with FP_WITH_ANGR=true."),
     ]
 
 

@@ -1,6 +1,6 @@
 """API side of Phase 7: queues research runs, stages their inputs, and collects results from the worker.
 
-The API never runs QEMU, GDB or angr. A run is a job in its own `research` lane; its handler
+The API never runs QEMU or GDB. A run is a job in its own `research` lane; its handler
 re-checks that the worker is alive and isolated, copies the binary (and the extracted root
 filesystem it lives in) into the spool, waits for the worker's result while relaying its progress,
 then stores the result under the project directory and derives findings from what the program did.
@@ -28,9 +28,9 @@ from app.research import syscalls
 from app.research.spool import Spool, SpoolError
 
 EMULATE_TOOL = "research-emulate"
-SYMBOLIC_TOOL = "research-symbolic"
 FINDING_SOURCE = "emulation"
-ROOT_TYPES = ("FILESYSTEM",)
+# Containers that can serve as the emulated root: extracted filesystems and root filesystem archives (tarballs).
+ROOT_TYPES = ("FILESYSTEM", "ARCHIVE")
 FILE_KINDS = ("file", "payload")
 POLL_S = 0.3
 
@@ -46,9 +46,8 @@ class ResearchService:
         self.spool = Spool(settings.research_spool or (settings.data_dir / "research-spool"))
         if settings.research_enabled:
             self.spool.ensure()
-        runner.add_lane("research", [EMULATE_TOOL, SYMBOLIC_TOOL], settings.research_workers)
+        runner.add_lane("research", [EMULATE_TOOL], settings.research_workers)
         runner.handlers[EMULATE_TOOL] = self.run
-        runner.handlers[SYMBOLIC_TOOL] = self.run
 
     # --- Worker status ----------------------------------------------------------------
 
@@ -57,7 +56,7 @@ class ResearchService:
         s = self.settings
         if not s.research_enabled:
             return {"enabled": False, "online": False, "isolated": False, "reasons": ["Disabled by FP_RESEARCH_ENABLED=false."],
-                    "tools": {}, "isolation": None, "ready": {"emulate": False, "gdb": False, "symbolic": False}, "spool": None}  # fmt: skip
+                    "tools": {}, "isolation": None, "ready": {"emulate": False, "gdb": False}, "spool": None}  # fmt: skip
         beat = self.spool.heartbeat()
         reasons: list[str] = []
         online = False
@@ -84,11 +83,9 @@ class ResearchService:
             tool = tools.get(name)
             return isinstance(tool, dict) and tool.get("installed") is True
 
-        ready = {"emulate": isolated and has("qemu-user"), "gdb": isolated and has("qemu-user") and has("gdb"), "symbolic": isolated and has("angr")}
+        ready = {"emulate": isolated and has("qemu-user"), "gdb": isolated and has("qemu-user") and has("gdb")}
         if isolated and not has("qemu-user"):
             reasons.append("QEMU user-mode emulation is not installed in the research worker.")
-        if isolated and not has("angr"):
-            reasons.append("angr is not installed in the research worker (build it with FP_WITH_ANGR=true).")
         return clean({
             "enabled": True, "online": online, "isolated": isolated, "age_s": None if age is None else round(age, 1),
             "worker": {k: (beat or {}).get(k) for k in ("worker_id", "version", "started", "busy", "boundary")} if beat else None,
@@ -122,7 +119,7 @@ class ResearchService:
         async with self.runner.sessions() as session:
             session.add(run)
             await session.commit()
-        job = await self.runner.enqueue(project_id, artifact.id, EMULATE_TOOL if kind == "emulate" else SYMBOLIC_TOOL, {"run_id": run.id})
+        job = await self.runner.enqueue(project_id, artifact.id, EMULATE_TOOL, {"run_id": run.id})
         async with self.runner.sessions() as session:
             row = await session.get(ResearchRunRow, run.id)
             if row is not None:
@@ -141,6 +138,13 @@ class ResearchService:
                     await session.commit()
             return
         await asyncio.to_thread(self.spool.cancel, run.id)
+        # If the worker has not picked it up yet, take the request back and stop now.
+        if await asyncio.to_thread(self.spool.withdraw, run.id):
+            async with self.runner.sessions() as session:
+                row = await session.get(ResearchRunRow, run.id)
+                if row is not None and row.status in ("queued", "running"):
+                    row.status, row.error = "cancelled", "Cancelled"
+                    await session.commit()
 
     # --- Job handler -------------------------------------------------------------------
 
@@ -215,11 +219,8 @@ class ResearchService:
         limits = {"memory_bytes": s.research_memory_bytes, "rootfs_entries": s.research_rootfs_max_entries, "rootfs_bytes": s.research_rootfs_max_bytes,
                   "trace_events": s.research_trace_events}  # fmt: skip
         request: dict[str, Any] = {"kind": kind, "binary": {"blob": artifact.sha256, "guest_path": guest, "name": artifact.name}, "limits": limits}
-        if kind == "emulate":
-            request.update({"rootfs": manifest, "args": config.get("args") or [], "env": config.get("env") or {}, "stdin_b64": config.get("stdin_b64") or "",
-                            "timeout_s": config.get("timeout_s"), "strace": config.get("strace", True), "gdb": config.get("gdb")})  # fmt: skip
-        else:
-            request.update({k: config.get(k) for k in ("find", "avoid", "start", "stdin_bytes", "argv1_bytes", "printable", "max_active", "max_steps", "timeout_s")})
+        request.update({"rootfs": manifest, "args": config.get("args") or [], "env": config.get("env") or {}, "stdin_b64": config.get("stdin_b64") or "",
+                        "timeout_s": config.get("timeout_s"), "strace": config.get("strace", True), "gdb": config.get("gdb")})  # fmt: skip
         return request
 
     async def _wait(self, context: JobContext, run_id: str, kind: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -243,6 +244,8 @@ class ResearchService:
                 cancelled = row is not None and row.status == "cancelled"
             if cancelled:
                 await asyncio.to_thread(self.spool.cancel, run_id)
+                if await asyncio.to_thread(self.spool.withdraw, run_id) or not await asyncio.to_thread(self._claimed, run_id):
+                    return {"status": "cancelled", "error": "Cancelled"}
             if time.monotonic() > deadline:
                 await asyncio.to_thread(self.spool.cancel, run_id)
                 raise JobFailed(f"the research worker did not answer within {int(timeout)} s")
@@ -292,6 +295,9 @@ class ResearchService:
                 row.status, row.error, row.ended_at = status, error, now_ms()
                 await session.commit()
 
+    def _claimed(self, run_id: str) -> bool:
+        return os.path.lexists(self.spool.root / "claimed" / f"{run_id}.json")
+
     def _cleanup(self, run_id: str) -> None:
         self.spool.withdraw(run_id)
         self.spool.cleanup(run_id)
@@ -337,12 +343,6 @@ def _int(value: Any) -> int | None:
 
 def summarize(kind: str, result: dict[str, Any]) -> dict[str, Any]:
     """The small part of a result kept on the run row for lists."""
-    if kind == "symbolic":
-        found = result.get("found") if isinstance(result.get("found"), list) else []
-        first = found[0] if found and isinstance(found[0], dict) else {}
-        return {"reached": bool(result.get("reached")), "stop_reason": str(result.get("stop_reason") or "")[:40], "steps": _int(result.get("steps")),
-                "seconds": result.get("seconds"), "stdin_text": str(first.get("stdin_text") or "")[:200] or None, "arch": result.get("arch"),
-                "angr": result.get("angr")}  # fmt: skip
     trace = result.get("trace") if isinstance(result.get("trace"), dict) else {}
     gdb = result.get("gdb") if isinstance(result.get("gdb"), dict) else None
     counts = trace.get("counts") if isinstance(trace.get("counts"), dict) else {}
@@ -365,10 +365,6 @@ def summarize(kind: str, result: dict[str, Any]) -> dict[str, Any]:
 
 
 def describe(kind: str, summary: dict[str, Any]) -> str:
-    if kind == "symbolic":
-        if summary.get("reached"):
-            return f"angr reached the target in {summary.get('steps')} steps"
-        return f"angr did not reach the target ({summary.get('stop_reason')})"
     how = "stopped at the time limit" if summary.get("timed_out") else f"exited with code {summary.get('exit_code')}"
     extra = f", {summary['gdb_stops']} GDB stops" if summary.get("gdb_stops") is not None else ""
     return f"qemu-{summary.get('target')} {how}: {summary.get('syscalls', 0):,} system calls{extra}"

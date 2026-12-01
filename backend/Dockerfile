@@ -49,8 +49,8 @@ COPY migrations ./migrations
 COPY app ./app
 
 RUN useradd --system --uid 10001 --home /app app \
-    && mkdir -p /data \
-    && chown app /data
+    && mkdir -p /data /spool \
+    && chown app /data /spool
 USER app
 
 VOLUME ["/data"]

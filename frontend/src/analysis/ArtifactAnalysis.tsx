@@ -12,6 +12,7 @@ import { MetadataView } from './MetadataView';
 import { StringsView } from './StringsView';
 import { useAnalysis } from './useAnalysis';
 import { ImageViewer, JsonViewer, SqliteViewer, TextViewer } from './Viewers';
+import { ArtifactResearch } from '../research/Research';
 
 interface Props {
   projectId: string;
@@ -52,6 +53,7 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
   if (content) for (const t of ['hex', 'strings', 'entropy', 'metadata', 'config', 'yara']) tabs.add(t);
   if (content && viewer) tabs.add('view');
   if (content && isElf) tabs.add('elf');
+  if (content && isElf) tabs.add('research');
   if (content && hasCode) tabs.add('code');
   if (webCapable) tabs.add('web');
 
@@ -103,6 +105,7 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
         {content && <Tab value="hex">Hex</Tab>}
         {tabs.has('elf') && <Tab value="elf">ELF</Tab>}
         {tabs.has('code') && <Tab value="code">Code</Tab>}
+        {tabs.has('research') && <Tab value="research">Dynamic</Tab>}
         {content && <Tab value="strings">Strings</Tab>}
         <Tab value="findings">Findings</Tab>
         {content && <Tab value="config">Config</Tab>}
@@ -140,6 +143,11 @@ export function ArtifactAnalysis({ projectId, artifact, details, detailsLabel = 
       {tabs.has('elf') && <TabPanel value="elf">{tab === 'elf' && <ElfView projectId={projectId} artifactId={artifact.id} onJump={openHex} />}</TabPanel>}
       {tabs.has('code') && (
         <TabPanel value="code">{tab === 'code' && <CodeView projectId={projectId} artifactId={artifact.id} onJumpHex={openHex} initial={codeJump} />}</TabPanel>
+      )}
+      {tabs.has('research') && (
+        <TabPanel value="research">
+          {tab === 'research' && <ArtifactResearch projectId={projectId} artifact={artifact} runId={location?.view === 'research' ? (location.run ?? null) : null} />}
+        </TabPanel>
       )}
       {content && <TabPanel value="strings">{tab === 'strings' && <StringsView projectId={projectId} artifactId={artifact.id} onJump={openHex} />}</TabPanel>}
       <TabPanel value="findings">{tab === 'findings' && <ArtifactFindings projectId={projectId} artifactId={artifact.id} onOpen={openLocation} />}</TabPanel>

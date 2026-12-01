@@ -1,4 +1,4 @@
-"""Phase 7 endpoints: research worker status, emulation and symbolic execution runs, syscall traces."""
+"""Phase 7 endpoints: research worker status, emulation runs and syscall traces."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_session
 from app.api.routes import require_project
 from app.db.models import ArtifactRow, ResearchRunRow
-from app.research.service import NotReady, ResearchService
+from app.research.service import ROOT_TYPES, NotReady, ResearchService
 
 router = APIRouter(prefix="/api")
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -24,20 +24,6 @@ SYMBOL = re.compile(r"^[A-Za-z_.$@][\w.$@]{0,254}$")
 NUMBER = re.compile(r"^(0x[0-9a-fA-F]{1,16}|\d{1,20})$")
 RUNNABLE_TYPES = ("ELF",)
 MAX_STDIN = 64 << 10
-
-
-def _address(value: int | str) -> int:
-    if isinstance(value, bool):
-        raise ValueError("address must be a number")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, str) and NUMBER.match(value.strip()):
-        number = int(value.strip(), 0)
-    else:
-        raise ValueError("address must be a number such as 0x401000")
-    if not 0 <= number < 1 << 64:
-        raise ValueError("address out of range")
-    return number
 
 
 class GdbIn(BaseModel):
@@ -86,18 +72,6 @@ class EmulateIn(BaseModel):
         if any("\0" in v for v in values):
             raise ValueError("arguments cannot contain NUL bytes")
         return values
-
-
-class SymbolicIn(BaseModel):
-    find: int | str
-    avoid: list[int | str] = Field(default_factory=list, max_length=64)
-    start: int | str | None = None
-    stdin_bytes: int = Field(64, ge=0, le=4096)
-    argv1_bytes: int = Field(0, ge=0, le=256)
-    printable: bool = False
-    timeout_s: int | None = Field(None, ge=5)
-    max_active: int = Field(64, ge=1, le=1024)
-    max_steps: int = Field(5000, ge=1, le=1_000_000)
 
 
 class RunOut(BaseModel):
@@ -154,7 +128,7 @@ async def _run(session: AsyncSession, project_id: str, run_id: str) -> ResearchR
 
 def _runnable(artifact: ArtifactRow) -> None:
     if artifact.file_type not in RUNNABLE_TYPES or not artifact.storage_path:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only ELF executables can be emulated or explored")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only ELF executables can be emulated")
 
 
 @router.get("/research/status")
@@ -190,8 +164,8 @@ async def start_emulation(project_id: str, artifact_id: str, body: EmulateIn, re
     if body.use_rootfs:
         if body.rootfs_artifact_id:
             root = await _artifact(session, project_id, body.rootfs_artifact_id)
-            if root.file_type != "FILESYSTEM":
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the root filesystem must be an extracted filesystem artifact")
+            if root.file_type not in ROOT_TYPES:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the root filesystem must be an extracted filesystem or archive")
             rootfs_id = root.id
         else:
             rootfs_id = ((await service(request).context_for(project_id, artifact))["rootfs"] or {}).get("id")
@@ -207,37 +181,12 @@ async def start_emulation(project_id: str, artifact_id: str, body: EmulateIn, re
     return run_out(run, artifact.path)
 
 
-@router.post("/projects/{project_id}/artifacts/{artifact_id}/research/symbolic", status_code=status.HTTP_202_ACCEPTED, response_model=RunOut)
-async def start_symbolic(project_id: str, artifact_id: str, body: SymbolicIn, request: Request, session: Session) -> RunOut:
-    """Symbolic execution with angr toward an address, with stdin (and optionally argv[1]) symbolic."""
-    artifact = await _artifact(session, project_id, artifact_id)
-    _runnable(artifact)
-    settings = request.app.state.settings
-    timeout = body.timeout_s or settings.research_symbolic_timeout_s
-    if timeout > settings.research_symbolic_max_timeout_s:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"timeout_s must be at most {settings.research_symbolic_max_timeout_s}")
-    try:
-        find = _address(body.find)
-        avoid = [_address(a) for a in body.avoid]
-        start = _address(body.start) if body.start not in (None, "") else None
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    config = {"find": find, "avoid": avoid, "start": start, "stdin_bytes": body.stdin_bytes, "argv1_bytes": body.argv1_bytes,
-              "printable": body.printable, "timeout_s": timeout, "max_active": body.max_active, "max_steps": body.max_steps}  # fmt: skip
-    title = f"{artifact.path}: reach 0x{find:x}" + (f" from 0x{start:x}" if start is not None else "")
-    try:
-        run = await service(request).queue(project_id, artifact, "symbolic", config, rootfs_id=None, title=title)
-    except NotReady as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    return run_out(run, artifact.path)
-
-
 @router.get("/projects/{project_id}/research/runs", response_model=RunsPageOut)
 async def list_runs(
     project_id: str,
     session: Session,
     artifact_id: Annotated[str | None, Query(max_length=32)] = None,
-    kind: Annotated[str | None, Query(pattern="^(emulate|symbolic)$")] = None,
+    kind: Annotated[str | None, Query(pattern="^emulate$")] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> RunsPageOut:

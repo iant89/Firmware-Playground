@@ -835,6 +835,9 @@ export interface ViewLocation {
   rule?: string;
   finding?: number;
   category?: string;
+  /** Research runs (Phase 7): the run and the syscall it points at. */
+  run?: string;
+  seq?: number | null;
 }
 
 export interface ProjectFinding {
@@ -865,6 +868,8 @@ export interface FindingsQuery {
   severity?: Severity[];
   source?: string[];
   artifact_id?: string;
+  /** Category prefixes, such as `dynamic:` for behaviour seen while emulating. */
+  category_prefix?: string[];
   q?: string;
   offset?: number;
   limit?: number;
@@ -1030,3 +1035,184 @@ export function severityTone(severity: string | null | undefined): 'error' | 'wa
 }
 
 export const SEVERITY_LABELS: Record<Severity, string> = { CRITICAL: 'Critical', WARNING: 'Warning', NOTICE: 'Notice', INFORMATION: 'Information' };
+
+// --- Phase 7: research worker, emulation, syscall traces, GDB ---------------------------------
+
+export interface IsolationCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+  required: boolean;
+}
+
+export interface ResearchTool {
+  installed: boolean;
+  version?: string | null;
+  targets?: string[];
+  note?: string | null;
+}
+
+export interface ResearchStatus {
+  enabled: boolean;
+  online: boolean;
+  isolated: boolean;
+  age_s?: number | null;
+  worker?: { worker_id?: string; version?: string; started?: number; busy?: string | null; boundary?: string } | null;
+  isolation: { isolated: boolean; failing: string[]; checks: IsolationCheck[] } | null;
+  tools: Record<string, ResearchTool>;
+  ready: { emulate: boolean; gdb: boolean };
+  reasons: string[];
+}
+
+export interface ResearchContext {
+  rootfs: { id: string; name: string; path: string } | null;
+  guest_path: string;
+  runnable: boolean;
+  status: ResearchStatus;
+}
+
+export type RunStatus = 'queued' | 'running' | 'complete' | 'failed' | 'refused' | 'cancelled';
+
+export interface EmulationSummary {
+  target?: string | null;
+  exit_code?: number | null;
+  signal?: string | null;
+  timed_out?: boolean;
+  seconds?: number;
+  syscalls?: number;
+  top_syscalls?: Record<string, number>;
+  listening?: number[];
+  execs?: number;
+  missing_files?: number;
+  gdb_stops?: number | null;
+  stdout_bytes?: number | null;
+  confinement?: { seccomp?: string; filesystem?: string; network?: string } | null;
+  qemu?: string | null;
+}
+
+export interface ResearchRun {
+  id: string;
+  project_id: string;
+  artifact_id: string;
+  artifact_path: string | null;
+  rootfs_artifact_id: string | null;
+  job_id: string | null;
+  kind: 'emulate';
+  status: RunStatus;
+  title: string;
+  config: { args?: string[]; env?: Record<string, string>; stdin_bytes?: number; timeout_s?: number; strace?: boolean; gdb?: GdbConfig | null };
+  summary: EmulationSummary;
+  worker: { id?: string; version?: string; isolation?: ResearchStatus['isolation']; tools?: Record<string, ResearchTool> };
+  error: string | null;
+  created_at: number;
+  started_at: number | null;
+  ended_at: number | null;
+}
+
+export interface GdbConfig {
+  breakpoints: string[];
+  max_stops?: number;
+  stack_words?: number;
+}
+
+export interface EmulateRequest {
+  args?: string[];
+  env?: Record<string, string>;
+  stdin?: string;
+  stdin_hex?: string;
+  timeout_s?: number;
+  strace?: boolean;
+  gdb?: GdbConfig | null;
+  use_rootfs?: boolean;
+}
+
+export interface SyscallEvent {
+  seq: number;
+  pid: number | null;
+  kind: 'syscall' | 'signal';
+  name: string;
+  args: string;
+  ret?: number | null;
+  errno?: number | null;
+  error?: string | null;
+  path?: string;
+}
+
+export interface TraceFile {
+  path: string;
+  calls: Record<string, number>;
+  ok: number;
+  failed: number;
+  write: boolean;
+  first_seq: number;
+}
+
+export interface Trace {
+  total: number;
+  truncated: boolean;
+  counts: Record<string, number>;
+  errors: Record<string, number>;
+  files: TraceFile[];
+  missing_files: { path: string; count: number }[];
+  devices: string[];
+  execs: { seq: number; path: string | null; argv: string[]; ok: boolean; error: string | null }[];
+  network: { seq: number; call: string; ok: boolean; family?: string; port?: number; address?: string; error?: string | null }[];
+  listening: { port: number; address: string | null; seq: number }[];
+  signals: { seq: number; signal: string; info: string }[];
+}
+
+export interface GdbStop {
+  pc: number | null;
+  address: number | null;
+  function: string | null;
+  registers: Record<string, number>;
+  backtrace: string[];
+  stack: { words: number[]; error?: string };
+}
+
+export interface EmulationResult {
+  status: string;
+  error?: string | null;
+  target?: string;
+  guest_path?: string;
+  command?: string[];
+  exit_code?: number | null;
+  signal?: string | null;
+  timed_out?: boolean;
+  seconds?: number;
+  stdout?: string;
+  stdout_bytes?: number;
+  stderr?: string;
+  stderr_bytes?: number;
+  trace?: Trace | null;
+  gdb?: { stops: GdbStop[]; breakpoints: { spec: string; ok: boolean; error?: string }[]; exited: boolean; errors: string[]; bias: number } | null;
+  rootfs?: { files: number; links: number; bytes: number };
+  confinement?: EmulationSummary['confinement'];
+  qemu?: string | null;
+}
+
+export interface SyscallPage {
+  total: number;
+  recorded: number;
+  all: number;
+  truncated: boolean;
+  offset: number;
+  items: SyscallEvent[];
+}
+
+const researchBase = (projectId: string) => `/projects/${enc(projectId)}/research`;
+
+export const researchApi = {
+  status: () => request<ResearchStatus>('/research/status'),
+  context: (projectId: string, artifactId: string) => request<ResearchContext>(`${artifactBase(projectId, artifactId)}/research/context`),
+  emulate: (projectId: string, artifactId: string, body: EmulateRequest) =>
+    request<ResearchRun>(`${artifactBase(projectId, artifactId)}/research/emulate`, { method: 'POST', body: JSON.stringify(body) }),
+  runs: (projectId: string, filter: { artifact_id?: string; offset?: number; limit?: number } = {}) =>
+    request<{ total: number; items: ResearchRun[] }>(`${researchBase(projectId)}/runs${query({ ...filter })}`),
+  run: (projectId: string, runId: string) => request<{ run: ResearchRun; result: EmulationResult | null }>(`${researchBase(projectId)}/runs/${enc(runId)}`),
+  syscalls: (projectId: string, runId: string, filter: { name?: string[]; q?: string; failed?: boolean; offset?: number; limit?: number } = {}) =>
+    request<SyscallPage>(
+      `${researchBase(projectId)}/runs/${enc(runId)}/syscalls${query({ name: filter.name, q: filter.q, failed: filter.failed ? 'true' : undefined, offset: filter.offset, limit: filter.limit })}`,
+    ),
+  cancel: (projectId: string, runId: string) => request<ResearchRun>(`${researchBase(projectId)}/runs/${enc(runId)}/cancel`, { method: 'POST' }),
+};
