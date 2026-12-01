@@ -1,7 +1,7 @@
 /data
 node_modules
 frontend/dist
-frontend/.vendor
+frontend/.vendor-build
 *.part
 
 # Python

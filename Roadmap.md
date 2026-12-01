@@ -18,7 +18,7 @@ Last updated: 2026-12-01 (PR #2 and PR #3 merged; Docker and migrations in progr
 | Item | Status | Notes |
 | --- | --- | --- |
 | React + TypeScript frontend | Done | Vite, React 19.3.1, TypeScript 6.0.3. |
-| ENTERPRISE-UI integration | Done | Consumed as a tarball built from a pinned commit (`ee4e12f`) by `scripts/vendor-enterprise-ui.sh`. ENTERPRISE-UI is not on npm and has no built `dist/` in its repository. |
+| ENTERPRISE-UI integration | Done | Consumed as the tarball committed at `frontend/vendor/`. `scripts/vendor-enterprise-ui.sh` rebuilds it from a pinned commit (`ee4e12f`). The committed tarball is Ian's build; its primary color (`#0070f2`) differs from the pinned commit (`#0067df`), so the two are not identical. |
 | Python backend | Done | `backend/`, Python 3.13 in development. |
 | FastAPI | Done | REST under `/api`, WebSocket under `/ws`. |
 | Project management | Partial | Create, list and get. Rename, edit and delete are not started. |
@@ -46,10 +46,11 @@ Verified for the Docker path:
 
 - The backend's pinned `requirements.txt` installs into a clean venv, migrations apply to a fresh database at startup, and an upload runs the hashing job to completion. This was done with the files the Dockerfile copies, outside Docker.
 - `npm ci` from the lockfile and the production build pass in a clean copy of the frontend.
+- The committed ENTERPRISE-UI tarball installs and builds the frontend; all 16 frontend tests pass with it.
 
 Open for Phase 1:
 
-- Build the two images with `docker compose up --build` and check the stack end to end. No Docker daemon is available in the development container, so this has not been run. The web image now clones ENTERPRISE-UI at its pinned commit during the build, so no host step is needed.
+- Build the two images with `docker compose up --build` and check the stack end to end. No Docker daemon is available in the development container, so this has not been run. The web image uses the committed ENTERPRISE-UI tarball, so no host step is needed.
 - Splash image is served from `public/` and is not part of the JS bundle. The 4K file is about 3 MB, so check page weight before wider use.
 
 Resolved:
