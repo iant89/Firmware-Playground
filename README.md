@@ -139,6 +139,12 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_GHIDRA_AUTO_MAX` | `25` | Most files the automatic plan sends to Ghidra |
 | `FP_COMPARE_MAX_BINARIES` | `50` | Most modified ELF files a comparison diffs by function automatically; the rest run when opened |
 | `FP_COMPARE_MAX_FILE_BYTES` | `1073741824` (1 GiB) | Largest file the binary diff will read |
+| `FP_AUTO_INVENTORY` | `true` | Build the component inventory and match vulnerabilities after the automatic analysis plan |
+| `FP_VULN_FEED_MAX_BYTES` | `1073741824` (1 GiB) | Largest vulnerability feed upload (NVD JSON, plain or gzip) |
+| `FP_VULN_FEED_TIMEOUT_S` | `900` | Wall-clock limit for reading one feed in the sandbox |
+| `FP_VULN_FEED_MAX_RESULT_BYTES` | `536870912` (512 MiB) | Largest parsed feed the reader may return |
+| `FP_EXPORT_MAX_BYTES` | `8589934592` (8 GiB) | Largest archive export; bigger ones fail with a clear message |
+| `FP_EXPORT_KEEP` | `5` | Finished archive exports kept per project; older ones are deleted |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -255,6 +261,19 @@ npm run build
 | `GET /api/comparisons/{cid}/analysis` | Config, ELF and web changes |
 | `GET /api/comparisons/{cid}/findings?change=new\|resolved&severity=` | New and resolved findings |
 | `POST /api/comparisons/{cid}/pairs`, `GET /api/comparisons/{cid}/pairs/{a_id}/{b_id}` | Diff one pair of files (binary, text and function diff) on demand, and read the result |
+| `GET`, `POST /api/projects/{id}/inventory` | Component inventory status, or rebuild it (`{"force": true}` rescans) |
+| `GET /api/projects/{id}/components?q=&kind=&vulnerable=&offset=&limit=` | Identified software components with CPE, purl, licenses and vulnerability counts |
+| `GET /api/projects/{id}/components/{cid}` | One component with its evidence, hashes, packages and matched vulnerabilities |
+| `GET /api/projects/{id}/vulnerabilities?severity=&q=` | Vulnerabilities matched to the project's components, with counts by CVSS severity |
+| `GET /api/projects/{id}/sbom?format=cyclonedx\|spdx` | SBOM as CycloneDX 1.6 (with matched vulnerabilities) or SPDX 2.3 JSON |
+| `GET`, `POST /api/vulnerabilities/feeds` | Imported offline feeds, or import one (NVD 1.1 or 2.0 JSON as the raw body, plain or gzip; `?name=`) |
+| `DELETE /api/vulnerabilities/feeds/{fid}` | Remove a feed and its vulnerabilities, then re-match |
+| `GET /api/vulnerabilities/{cve}` | One vulnerability with its affected ranges |
+| `GET /api/projects/{id}/report?format=json\|markdown\|html\|pdf&sections=&download=` | Project report. `sections` is a comma-separated subset; `download=false` serves HTML for reading |
+| `GET /api/projects/{id}/artifacts/{aid}/download` | One artifact's bytes as a file |
+| `GET /api/projects/{id}/artifacts/{aid}/export/analysis`, `/export/disassembly`, `/export/decompiled` | Analysis results as JSON, the disassembly as text, Ghidra's C as a `.c` file |
+| `GET`, `POST /api/projects/{id}/exports` | Archive exports, or start one (`{"kind": "project\|binaries\|tree", "artifact_id": "..."}`) |
+| `GET /api/projects/{id}/exports/{job_id}/download` | Download a finished archive (410 once it has been pruned) |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -337,6 +356,18 @@ Phase 6 compares two firmware versions (spec section 23). Pick the older project
 - an **analysis comparison** of hashes, layout, strings, configuration values, ELF security flags, imports, exports and libraries, web endpoints and findings.
 
 The diff steps run in the analysis sandbox and are cached like analyzers. A comparison is stored by its inputs (both artifact trees, the analysis results it used and the engine version), so running it again with nothing changed reuses the result. It is marked out of date when either project gets new results.
+
+## Components, vulnerabilities and reports
+
+Phase 9 adds a software inventory, offline vulnerability matching, reports and exports (spec sections 43, 44 and 46).
+
+- After the analysis plan, a `build-inventory` job runs the sandboxed `component-scan` analyzer on executables, libraries, package databases (opkg and dpkg status files) and release files (`os-release`, `openwrt_release`). It finds components from version strings, file names and installed packages, merges them by product and version, and gives each a CPE 2.3 name and a purl, with every piece of evidence (path and offset) recorded.
+- Vulnerability matching is offline. Import an NVD JSON feed (1.1 or 2.0, plain or gzip) on the Components tab or with `POST /api/vulnerabilities/feeds`. The feed is parsed in the sandbox and its CPE ranges are stored; every project is matched again after an import or delete, and each match becomes a finding from `vulnerability-matcher`. Nothing is fetched from the internet.
+- SBOMs: CycloneDX 1.6 (with the matched vulnerabilities) and SPDX 2.3, both JSON. The document ids come from the inventory's digest, so the same inventory gives the same document.
+- Reports: one outline rendered as JSON, Markdown, HTML (self-contained, no scripts) and PDF (fpdf2, DejaVu Sans when installed). Sections can be picked. Long lists are capped, and the report says where.
+- Exports: any file, its analysis JSON, disassembly and decompiled C directly; folders, filesystems, all executables and libraries, or the whole project as a `tar.gz` job with a `firmware-playground-manifest.json` and `SHA256SUMS`. Paths inside archives are sanitised and symlinks are stored as links, never followed.
+
+The workspace has "Components & CVEs" and "Reports & export" tabs, and each artifact in the Files tab has an Export card.
 
 ## Storage
 

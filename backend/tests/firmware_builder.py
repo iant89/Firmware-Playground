@@ -190,3 +190,51 @@ def comparison_firmware(version: int) -> bytes:
     env = uboot_env({"bootcmd": "bootm 0x9f020000", "bootdelay": "3" if v1 else "0", "serverip": "192.168.1.10"})
     kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
     return kernel + b"\xff" * (0x4000 - len(kernel)) + env + b"\xff" * 0x1000 + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096
+
+
+OPKG_STATUS = b"""Package: busybox
+Version: 1.24.1-3
+Status: install user installed
+Architecture: mips_24kc
+License: GPL-2.0
+
+Package: dnsmasq
+Version: 2.78-1
+Status: install user installed
+License: GPL-2.0
+Description: A lightweight DNS and DHCP server
+
+Package: libopenssl1.0.0
+Version: 1.0.2k-1
+Status: install user installed
+License: OpenSSL
+
+Package: vendor-tools
+Version: 3.1-2
+Status: install user installed
+License: Proprietary, see /usr/share/legal
+
+Package: removed-thing
+Version: 1.0-1
+Status: deinstall ok not-installed
+"""
+
+
+def inventory_firmware() -> bytes:
+    """Phase 9: binaries with version strings, an opkg database and an OpenWrt release file, plus the usual kernel."""
+    elf = elf_fixture("httpd-x86_64")
+    rootfs = tar_bytes(
+        {
+            "bin/busybox": elf + b"\0BusyBox v1.24.1 (2017-03-01 10:00:00 UTC) multi-call binary.\0",
+            "usr/sbin/dropbear": elf + b"\0SSH-2.0-dropbear_2017.75\0",
+            "usr/lib/libssl.so.1.0.0": elf + b"\0OpenSSL 1.0.2k  26 Jan 2017\0",
+            "lib/libuClibc-0.9.33.2.so": elf,
+            "usr/sbin/httpd": elf_fixture("httpd-x86_64"),
+            "usr/lib/opkg/status": OPKG_STATUS,
+            "etc/openwrt_release": b"DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='19.07.7'\nDISTRIB_DESCRIPTION='OpenWrt 19.07.7 r11306'\n",
+            "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n",
+        },
+        symlinks={"bin/sh": "busybox"},
+    )
+    kernel = uimage(gzip.compress(kernel_blob(), mtime=0), arch=2)
+    return kernel + b"\xff" * (0x4000 - len(kernel)) + gzip.compress(rootfs, mtime=0) + b"\xff" * 4096

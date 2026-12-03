@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Badge, Card, DescriptionList, MessageStrip, type DescriptionListItem } from '@enterprise-ui/react';
+import { Badge, Button, Card, DescriptionList, MessageStrip, type DescriptionListItem } from '@enterprise-ui/react';
 import { api, fetchContent, type Artifact, type ArtifactDetail, type ViewLocation } from '../lib/api';
 import { decodeText, extractionTone, hexDump, isTextual, modeString } from '../lib/artifacts';
 import { formatBytes, formatOffset, formatTime } from '../lib/format';
 import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
 import { useAnalysisContext } from '../analysis/useAnalysis';
+import { phase9Api, phase9Urls } from '../lib/phase9Api';
 
 const PREVIEW_BYTES = 4096;
 
@@ -123,11 +124,62 @@ export function ArtifactPanel({ projectId, artifactId, onNavigate, location, loc
               )}
             </Card>
 
+            <ExportCard projectId={projectId} artifact={artifact} />
+
             {artifact.has_content && <Preview projectId={projectId} artifact={artifact} />}
           </div>
         }
       />
     </div>
+  );
+}
+
+/** Phase 9 exports of one artifact (spec section 44). Archives run as jobs and appear under Reports & export. */
+function ExportCard({ projectId, artifact }: { projectId: string; artifact: Artifact }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'queued'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const archive = async () => {
+    setState('busy');
+    setError(null);
+    try {
+      await phase9Api.startExport(projectId, 'tree', artifact.id);
+      setState('queued');
+    } catch (e) {
+      setError((e as Error).message);
+      setState('idle');
+    }
+  };
+  const isElf = artifact.file_type === 'ELF';
+  return (
+    <Card title="Export" subtitle="Downloads keep the artifact's metadata: archives carry a manifest, single files carry their hashes">
+      <div className="fp-stack">
+        <div className="fp-form-row">
+          {artifact.has_content && (
+            <a className="fp-link" href={phase9Urls.artifactFile(projectId, artifact.id)} download>
+              Download file
+            </a>
+          )}
+          <a className="fp-link" href={phase9Urls.artifactAnalysis(projectId, artifact.id)} download>
+            Analysis results (JSON)
+          </a>
+          {isElf && (
+            <a className="fp-link" href={phase9Urls.artifactDisassembly(projectId, artifact.id)} download>
+              Disassembly listing
+            </a>
+          )}
+          {isElf && (
+            <a className="fp-link" href={phase9Urls.artifactDecompiled(projectId, artifact.id)} download>
+              Decompiled C (Ghidra)
+            </a>
+          )}
+          <Button size="sm" variant="secondary" loading={state === 'busy'} disabled={state === 'queued'} onClick={archive}>
+            {state === 'queued' ? 'Archive queued' : artifact.kind === 'directory' || artifact.file_type === 'FILESYSTEM' || artifact.file_type === 'ARCHIVE' ? 'Export folder as archive' : 'Export as archive'}
+          </Button>
+        </div>
+        {state === 'queued' && <p className="fp-hint">The archive is being written. Download it from Reports &amp; export when it is ready.</p>}
+        {error && <MessageStrip tone="error">{error}</MessageStrip>}
+      </div>
+    </Card>
   );
 }
 

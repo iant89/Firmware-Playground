@@ -236,7 +236,7 @@ def test_sandbox_memory_limit_fails_cleanly(tmp_path: Path) -> None:
 
 def test_capabilities_pick_analyzers_by_type() -> None:
     every_file = {"binary-metadata", "strings", "entropy", "yara", "config-analyzer"}
-    assert {a.name for a in registry.applicable("ELF", True)} == every_file | {"elf-analyzer", "disassembly", "ghidra"}
+    assert {a.name for a in registry.applicable("ELF", True)} == every_file | {"elf-analyzer", "disassembly", "ghidra", "component-scan"}
     assert {a.name for a in registry.applicable("DATABASE", True)} == every_file | {"sqlite-viewer"}
     # Directories have no content; only the web application analyzer (which reads a manifest) works on them.
     assert [a.name for a in registry.applicable("DIRECTORY", False)] == ["web-analyzer"]

@@ -28,6 +28,8 @@ import { BinariesView } from '../analysis/BinariesView';
 import { AnalysisProvider } from '../analysis/useAnalysis';
 import { compareApi, type Comparison } from '../compare/compareApi';
 import { comparisonHref } from '../compare/ComparisonsPage';
+import { ComponentsView } from '../sbom/ComponentsView';
+import { ReportsView } from '../sbom/ReportsView';
 
 interface Props {
   projectId: string;
@@ -45,6 +47,7 @@ export function ProjectWorkspace({ projectId }: Props) {
   // Bumped when an analysis job finishes, so analysis views reload without resetting the file tree.
   const [analysisVersion, setAnalysisVersion] = useState(0);
   const [focus, setFocus] = useState<OpenRequest | null>(null);
+  const [componentFocus, setComponentFocus] = useState<{ componentId: string; nonce: number } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -62,12 +65,18 @@ export function ProjectWorkspace({ projectId }: Props) {
 
   const jobs = useProjectJobs(projectId, (job) => {
     void refresh();
-    if (job.tool.startsWith('analyze-')) setAnalysisVersion((v) => v + 1);
-    else if (!job.tool.startsWith('compare-')) setVersion((v) => v + 1);
+    if (job.tool.startsWith('analyze-') || job.tool === 'build-inventory') setAnalysisVersion((v) => v + 1);
+    else if (!job.tool.startsWith('compare-') && job.tool !== 'export-archive') setVersion((v) => v + 1);
   });
 
   // Every "open this artifact" link (findings, search, graph, binaries) lands in the Files tab, at the view the link names.
   const openInFiles = useCallback((artifactId: string, location?: ViewLocation | null) => {
+    // Vulnerability findings point at a component, not at a place in the file.
+    if (location?.view === 'components' && location.component_id) {
+      setComponentFocus({ componentId: location.component_id, nonce: Date.now() });
+      setTab('components');
+      return;
+    }
     setFocus({ id: artifactId, nonce: Date.now(), location: location ?? null });
     setTab('files');
   }, []);
@@ -111,6 +120,8 @@ export function ProjectWorkspace({ projectId }: Props) {
             <Tab value="graph">Graph</Tab>
             <Tab value="configweb">Config &amp; web</Tab>
             <Tab value="yara">YARA</Tab>
+            <Tab value="components">Components &amp; CVEs</Tab>
+            <Tab value="reports">Reports &amp; export</Tab>
             <Tab value="artifacts">Artifacts</Tab>
           </TabList>
           <TabPanel value="overview">
@@ -148,6 +159,10 @@ export function ProjectWorkspace({ projectId }: Props) {
           <TabPanel value="graph">{tab === 'graph' && <GraphView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
           <TabPanel value="configweb">{tab === 'configweb' && <ConfigWebView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
           <TabPanel value="yara">{tab === 'yara' && <YaraRulesView projectId={projectId} firmwareId={firmware.id} />}</TabPanel>
+          <TabPanel value="components">
+            {tab === 'components' && <ComponentsView projectId={projectId} onOpen={openInFiles} focus={componentFocus} />}
+          </TabPanel>
+          <TabPanel value="reports">{tab === 'reports' && <ReportsView projectId={projectId} />}</TabPanel>
           <TabPanel value="artifacts">
             <ArtifactsTab projectId={projectId} version={version} />
           </TabPanel>

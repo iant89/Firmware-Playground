@@ -39,6 +39,12 @@ RUN if [ "$WITH_GHIDRA" = "true" ]; then \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
+# DejaVu fonts let the PDF report print any Unicode text from the firmware. Without them the
+# PDF falls back to a built-in font and replaces characters outside Latin-1.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
 # Runtime dependencies are pinned in requirements.txt. The application runs from /app,
 # so migrations (alembic.ini, migrations/) are found next to the code.
 COPY requirements.txt ./
