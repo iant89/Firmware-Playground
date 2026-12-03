@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from app import native
 from app.discovery.parsers import PARSERS, Match, Readable, generic
 
 log = logging.getLogger(__name__)
@@ -188,7 +189,10 @@ class SignatureEngine:
             self._by_magic.setdefault(sig.magic, []).append(sig)
         # Longest magic first, so a longer magic is not hidden by a shorter prefix.
         magics = sorted(self._by_magic, key=len, reverse=True)
+        self._magics = magics
         self._pattern = re.compile(b"|".join(re.escape(m) for m in magics))
+        # The Rust finder returns the same leftmost-longest, non-overlapping matches as the pattern.
+        self._finder = native.ext.MagicFinder(magics) if native.ext is not None else None
         self._overlap = max(len(m) for m in magics) - 1
         self._head_len = max(s.magic_offset + len(s.magic) for s in self.signatures)
 
@@ -209,11 +213,9 @@ class SignatureEngine:
             chunk = src.read(pos, CHUNK + self._overlap)
             if not chunk:
                 break
-            for found in self._pattern.finditer(chunk):
-                magic_at = pos + found.start()
-                if found.start() >= CHUNK:
-                    break  # the next chunk picks this one up
-                for sig in self._by_magic[found.group(0)]:
+            for found_at, magic in self._candidates(chunk):
+                magic_at = pos + found_at
+                for sig in self._by_magic[magic]:
                     struct_at = magic_at - sig.magic_offset
                     if struct_at < start or struct_at < covered_until:
                         continue
@@ -236,6 +238,17 @@ class SignatureEngine:
                 on_progress(min(pos / src.size, 1.0) if src.size else 1.0)
         hits.sort(key=lambda h: h.offset)
         return hits
+
+    def _candidates(self, chunk: bytes) -> Iterator[tuple[int, bytes]]:
+        """(offset in chunk, magic) for each magic that starts in the first CHUNK bytes; the overlap belongs to the next chunk."""
+        if self._finder is not None and native.ext is not None:
+            for found_at, index in self._finder.find(chunk, CHUNK):
+                yield found_at, self._magics[index]
+            return
+        for found in self._pattern.finditer(chunk):
+            if found.start() >= CHUNK:
+                return
+            yield found.start(), found.group(0)
 
     def identify(self, src: Readable) -> Hit | None:
         """The structure that starts at offset 0, if any. Used for files inside filesystems."""

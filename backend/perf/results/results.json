@@ -1,0 +1,217 @@
+{
+  "meta": {
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "processor": "x86_64"
+  },
+  "rows": [
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "mixed",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 1.314,
+      "mib_per_s": 194.8
+    },
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "mixed",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 1.288,
+      "mib_per_s": 198.8
+    },
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "random",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 1.152,
+      "mib_per_s": 222.2
+    },
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "random",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 1.176,
+      "mib_per_s": 217.8
+    },
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "erased",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 1.638,
+      "mib_per_s": 156.3
+    },
+    {
+      "operation": "hash (md5+sha1+sha256+histogram)",
+      "image": "erased",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 1.633,
+      "mib_per_s": 156.7
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "mixed",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 1.595,
+      "mib_per_s": 160.5
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "mixed",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 1.664,
+      "mib_per_s": 153.9
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "random",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 1.323,
+      "mib_per_s": 193.4
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "random",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 1.377,
+      "mib_per_s": 185.9
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "erased",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 2.291,
+      "mib_per_s": 111.8
+    },
+    {
+      "operation": "entropy (4 KiB windows)",
+      "image": "erased",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 2.247,
+      "mib_per_s": 113.9
+    },
+    {
+      "operation": "signature scan",
+      "image": "mixed",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 0.23,
+      "mib_per_s": 1114.7
+    },
+    {
+      "operation": "signature scan",
+      "image": "mixed",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 0.025,
+      "mib_per_s": 10383.8
+    },
+    {
+      "operation": "signature scan",
+      "image": "random",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 4.583,
+      "mib_per_s": 55.9
+    },
+    {
+      "operation": "signature scan",
+      "image": "random",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 0.161,
+      "mib_per_s": 1585.9
+    },
+    {
+      "operation": "signature scan",
+      "image": "erased",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 0.926,
+      "mib_per_s": 276.6
+    },
+    {
+      "operation": "signature scan",
+      "image": "erased",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 0.084,
+      "mib_per_s": 3052.3
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "mixed",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 25.121,
+      "mib_per_s": 10.2
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "mixed",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 5.091,
+      "mib_per_s": 50.3
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "random",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 30.469,
+      "mib_per_s": 8.4
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "random",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 5.657,
+      "mib_per_s": 45.3
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "erased",
+      "backend": "python",
+      "mib": 256,
+      "seconds": 16.585,
+      "mib_per_s": 15.4
+    },
+    {
+      "operation": "strings (extract + classify)",
+      "image": "erased",
+      "backend": "native",
+      "mib": 256,
+      "seconds": 0.566,
+      "mib_per_s": 452.4
+    },
+    {
+      "operation": "binary diff (CDC)",
+      "image": "mixed",
+      "backend": "python",
+      "mib": 512,
+      "seconds": 16.91,
+      "mib_per_s": 30.3
+    },
+    {
+      "operation": "binary diff (CDC)",
+      "image": "mixed",
+      "backend": "native",
+      "mib": 512,
+      "seconds": 2.103,
+      "mib_per_s": 243.5
+    }
+  ]
+}

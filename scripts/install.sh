@@ -47,6 +47,8 @@ DB_NAME="firmware_playground"
 DB_USER="firmware_playground"
 WITH_BINWALK=0
 WITH_GHIDRA=0
+WITH_RUST=0
+RUST_TOOLCHAIN="1.97.0"
 GHIDRA_URL=""
 GHIDRA_SHA256=""
 WITH_NGINX=1
@@ -268,6 +270,8 @@ Database
 
 Optional components
   --with-binwalk         Install Binwalk and the extractors it calls
+  --with-rust            Build the Rust performance layer (installs a private
+                         Rust $RUST_TOOLCHAIN toolchain under the install dir)
   --with-ghidra          Install Ghidra and a JDK 21 (needs the two options below)
   --ghidra-url URL       Ghidra release zip from
                          https://github.com/NationalSecurityAgency/ghidra/releases
@@ -303,6 +307,7 @@ parse_args() {
             --db-user)       need_arg "$@"; DB_USER="$2"; shift 2 ;;
             --with-binwalk)  WITH_BINWALK=1; shift ;;
             --with-ghidra)   WITH_GHIDRA=1; shift ;;
+            --with-rust)     WITH_RUST=1; shift ;;
             --ghidra-url)    need_arg "$@"; GHIDRA_URL="$2"; shift 2 ;;
             --ghidra-sha256) need_arg "$@"; GHIDRA_SHA256="$2"; shift 2 ;;
             --no-nginx)      WITH_NGINX=0; shift ;;
@@ -507,7 +512,8 @@ show_plan() {
     local extras=()
     (( WITH_BINWALK )) && extras+=("Binwalk")
     (( WITH_GHIDRA )) && extras+=("Ghidra")
-    kv "Optional" "${extras[*]:-none (see --with-binwalk, --with-ghidra)}"
+    (( WITH_RUST )) && extras+=("Rust performance layer")
+    kv "Optional" "${extras[*]:-none (see --with-binwalk, --with-ghidra, --with-rust)}"
     kv "Log" "$LOG_FILE"
 }
 
@@ -959,11 +965,54 @@ print("all backend modules import")
 PY
 }
 
+rust_env() { # a toolchain private to this install, so the host's own Rust setup is left alone
+    export RUSTUP_HOME="$PREFIX/rust/rustup" CARGO_HOME="$PREFIX/rust/cargo"
+    export PATH="$CARGO_HOME/bin:$PATH"
+}
+
+install_rust_toolchain() {
+    rust_env
+    if [[ -x "$CARGO_HOME/bin/rustup" ]]; then
+        rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+        rustup default "$RUST_TOOLCHAIN"
+    else
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 https://sh.rustup.rs |
+            sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+    fi
+    cargo --version
+}
+
+build_native() { # builds backend/native into a wheel and installs it into the venv
+    rust_env
+    export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_INPUT=1 PIP_PROGRESS_BAR=off
+    have cargo || { echo "No Rust toolchain"; return 1; }
+    local tmp; tmp="$(mktemp -d)"
+    "$VENV_DIR/bin/python" -m pip install --requirement "$APP_DIR/backend/native/requirements-build.txt"
+    CARGO_TARGET_DIR="$tmp/target" "$VENV_DIR/bin/maturin" build --release --locked --compatibility linux \
+        --interpreter "$VENV_DIR/bin/python" --manifest-path "$APP_DIR/backend/native/Cargo.toml" --out "$tmp/wheels"
+    "$VENV_DIR/bin/python" -m pip install --force-reinstall --no-deps "$tmp"/wheels/fp_native-*.whl
+    rm -rf "$tmp"
+    cd "$APP_DIR/backend"
+    "$VENV_DIR/bin/python" -c 'from app import native; assert native.available(), native.reason; print("fp_native", native.ext.__version__)'
+}
+
+native_status() { # prints the fp_native version, or nothing when it does not load
+    (cd "$APP_DIR/backend" && "$VENV_DIR/bin/python" -c 'from app import native; print(native.ext.__version__ if native.available() else "")' 2>/dev/null) || true
+}
+
 backend() {
     section "Backend"
     run_step "Creating Python virtual environment" create_venv
     run_step "Installing Python dependencies" pip_install
     run_step "Verifying backend imports" verify_backend
+    if (( WITH_RUST )); then
+        run_step --soft "Installing Rust $RUST_TOOLCHAIN toolchain" install_rust_toolchain
+        run_step --soft "Building the Rust performance layer" build_native
+    fi
+    local native_ver; native_ver="$(native_status)"
+    if [[ -n "$native_ver" ]]; then ok "Rust performance layer" "fp_native $native_ver"
+    elif (( WITH_RUST )); then warn "Rust performance layer" "not loaded; the Python implementations are used"
+    else skip "Rust performance layer" "not requested (--with-rust); the Python implementations are used"; fi
     ok "Dependencies" "$("$VENV_DIR/bin/python" -m pip list --format=freeze 2>/dev/null | wc -l | tr -d ' ') packages in $VENV_DIR"
 }
 

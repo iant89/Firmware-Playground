@@ -22,6 +22,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from app import native
+
 DEFAULT_MIN_LENGTH = 4
 MAX_STRINGS = 200_000
 MAX_VALUE_CHARS = 1024
@@ -77,6 +79,10 @@ FINDING_TITLES = {
 
 _PRINTABLE = rb"[\x20-\x7e\t]"
 _UTF8_MULTI = rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
+_UTF16LE = rb"(?:[\x20-\x7e\t\xa0-\xff]\x00){%d,}"
+_UTF16BE = rb"(?:\x00[\x20-\x7e\t\xa0-\xff]){%d,}"
+# The native scanner walks the file in slices of this many bytes (runs may end past a slice).
+NATIVE_SLICE = 16 << 20
 
 _TLDS = (
     "com|net|org|io|info|biz|gov|edu|mil|int|co|us|uk|de|fr|cn|ru|jp|kr|tw|in|br|it|nl|eu|ca|au|es|se|ch|pl|cz|"
@@ -132,6 +138,12 @@ FORMAT_RE = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z|j|t)?[sdiuxXpcfgeE
 
 def _iter_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]]:
     """Yields (offset, encoding, text, byte length): narrow strings first, then UTF-16."""
+    yield from (_native_narrow_runs if native.available() else _narrow_runs)(buf, min_length)
+    yield from _utf16_runs(buf, min_length)
+
+
+def _narrow_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]]:
+    """Reference implementation: printable ASCII and UTF-8 runs with `re`."""
     narrow = re.compile(rb"(?:" + _PRINTABLE + rb"|" + _UTF8_MULTI + rb"){%d,}" % min_length)
     for m in narrow.finditer(buf):
         raw = m.group()
@@ -139,7 +151,20 @@ def _iter_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]]
         if len(text) < min_length:
             continue
         yield m.start(), ("ascii" if raw.isascii() else "utf-8"), text, len(raw)
-    yield from _utf16_runs(buf, min_length)
+
+
+def _native_narrow_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]]:
+    """Same runs as `_narrow_runs`, found by the Rust scanner a slice at a time to bound memory."""
+    assert native.ext is not None
+    size = len(buf)
+    pos = 0
+    while pos < size:
+        runs, pos = native.ext.narrow_runs(buf, min_length, pos, pos + NATIVE_SLICE)
+        for start, end, ascii in runs:
+            text = buf[start:end].decode("utf-8", "replace")
+            if len(text) < min_length:
+                continue
+            yield start, ("ascii" if ascii else "utf-8"), text, end - start
 
 
 def _printable_byte(value: int) -> bool:
@@ -156,12 +181,8 @@ def _utf16_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]
     """
     runs: list[tuple[int, int, str]] = []  # (start, end, encoding)
     size = len(buf)
-    for encoding, pattern in (
-        ("utf-16le", rb"(?:[\x20-\x7e\t\xa0-\xff]\x00){%d,}" % min_length),
-        ("utf-16be", rb"(?:\x00[\x20-\x7e\t\xa0-\xff]){%d,}" % min_length),
-    ):
-        for m in re.finditer(pattern, buf):
-            start, end = m.start(), m.end()
+    for encoding in ("utf-16le", "utf-16be"):
+        for start, end in _utf16_matches(buf, min_length, little=encoding == "utf-16le"):
             if encoding == "utf-16le" and start > 0 and _printable_byte(buf[start - 1]):
                 start += 2
             if encoding == "utf-16be" and end < size and _printable_byte(buf[end]):
@@ -182,6 +203,14 @@ def _utf16_runs(buf: Any, min_length: int) -> Iterator[tuple[int, str, str, int]
     for start, end, encoding in kept:
         raw = bytes(buf[start:end])
         yield start, encoding, raw.decode(encoding, "replace"), len(raw)
+
+
+def _utf16_matches(buf: Any, min_length: int, *, little: bool) -> list[tuple[int, int]]:
+    """Raw UTF-16 matches as (start, end), before the ambiguity fix-up in `_utf16_runs`."""
+    if native.ext is not None:
+        return native.ext.utf16_runs(buf, min_length, little)
+    pattern = _UTF16LE if little else _UTF16BE
+    return [m.span() for m in re.finditer(pattern % min_length, buf)]
 
 
 def _valid_ipv6(candidate: str) -> bool:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 
-from app import __version__
+from app import __version__, native
 from app.tools.binwalk import Binwalk
 from app.tools.ghidra import Ghidra
 
@@ -34,6 +34,7 @@ def discover_tools(binwalk: Binwalk, ghidra: Ghidra | None = None) -> list[ToolI
     capstone = _package_version("capstone")
     lief = _package_version("lief")
     pyelftools = _package_version("pyelftools")
+    rust = native.describe()
     return [
         ToolInfo(
             id="signature-engine",
@@ -52,6 +53,18 @@ def discover_tools(binwalk: Binwalk, ghidra: Ghidra | None = None) -> list[ToolI
             version=__version__,
             required=True,
             capabilities=["gzip", "xz", "lzma", "bzip2", "tar", "zip", "cpio", "uimage", "trx"],
+        ),
+        ToolInfo(
+            id="fp-native",
+            name="Rust performance layer",
+            kind="native",
+            installed=rust["available"],
+            version=rust["version"],
+            required=False,
+            capabilities=rust["kernels"],
+            note="Rust kernels (PyO3) for string scanning, binary diff chunking and signature search. Same results as the Python code, faster."
+            if rust["available"]
+            else f"Optional, {rust['reason']}. The Python implementations are used instead.",
         ),
         ToolInfo(
             id="pysquashfsimage",

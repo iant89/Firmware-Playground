@@ -1,0 +1,24 @@
+[package]
+name = "fp-native"
+version = "0.1.0"
+edition = "2021"
+description = "Optional Rust performance layer for Firmware Playground (spec section 30)."
+license = "MIT"
+publish = false
+
+[lib]
+name = "fp_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# abi3: one wheel works on every CPython from 3.12 on.
+pyo3 = { version = "0.30.1", features = ["abi3-py312"] }
+aho-corasick = "1.1.5"
+
+[features]
+# `cargo test` links against libpython without the extension-module flag.
+default = []
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

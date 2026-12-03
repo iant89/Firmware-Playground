@@ -32,6 +32,7 @@ Then open `http://<host>:8000`. Common options:
 | Option | Meaning |
 | --- | --- |
 | `--with-binwalk` | Also install Binwalk and the extractors it calls |
+| `--with-rust` | Also build the Rust performance layer (installs a private Rust toolchain under the install dir) |
 | `--with-ghidra --ghidra-url URL --ghidra-sha256 HASH` | Also install Ghidra (and a JDK 21) from a release zip, checked against its SHA-256 |
 | `--web-port PORT` / `--api-port PORT` | Port nginx serves the UI on (default 8000) and local API port (default 8080) |
 | `--prefix DIR` / `--data-dir DIR` | Install directory (default `/opt/firmware-playground`) and data directory (default `/var/lib/firmware-playground`) |
@@ -50,6 +51,8 @@ It supports apt (Debian, Ubuntu), dnf (Fedora, RHEL), pacman (Arch) and zypper (
 - PostgreSQL 14 or newer, running locally
 - Optional: Binwalk (2.x or 3.x) on `PATH`. Without it, JFFS2, CramFS, ext, UBI and 7-Zip
   contents are detected but not extracted; everything else works.
+- Optional: a Rust toolchain (1.97 or newer) to build the performance layer. See
+  [Performance](#performance).
 
 ## Quick start
 
@@ -117,6 +120,7 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_EXTRACTOR_WALL_S` | `300` | Wall-clock limit for each extractor process |
 | `FP_EXTRACTOR_MAX_FILE_BYTES` | `536870912` (512 MiB) | Largest single extracted file; larger ones are truncated |
 | `FP_SIGNATURES_DIR` | unset | Directory of extra `*.yaml` signature files (same format as `backend/app/discovery/signatures.yaml`) |
+| `FP_NATIVE` | `auto` | `off` makes the API ignore the Rust performance layer even when it is installed |
 | `FP_BINWALK_ENABLED` | `true` | Use Binwalk when it is installed |
 | `FP_BINWALK_EXTRACT` | `true` | Let Binwalk extract formats the native extractors cannot |
 | `FP_BINWALK_PATH` | unset | Binwalk executable, if not `binwalk` on `PATH` |
@@ -151,6 +155,12 @@ docker compose up --build
 ```
 
 Then open `http://localhost:8080`. Project data is kept in the `fpdata` volume and the database in `pgdata`. Set `FP_POSTGRES_PASSWORD` to change the database password.
+
+The API image builds the Rust performance layer by default (a pinned Rust toolchain in a build stage; only the wheel reaches the final image). To leave it out:
+
+```bash
+FP_WITH_RUST=false docker compose up --build
+```
 
 Binwalk is not in the API image by default. To include Debian's Binwalk and the extractors it calls:
 
@@ -337,6 +347,28 @@ Phase 6 compares two firmware versions (spec section 23). Pick the older project
 - an **analysis comparison** of hashes, layout, strings, configuration values, ELF security flags, imports, exports and libraries, web endpoints and findings.
 
 The diff steps run in the analysis sandbox and are cached like analyzers. A comparison is stored by its inputs (both artifact trees, the analysis results it used and the engine version), so running it again with nothing changed reuses the result. It is marked out of date when either project gets new results.
+
+## Performance
+
+Phase 8 (spec section 30) adds an optional Rust layer, `fp_native`, in `backend/native/`. It is built with [maturin](https://www.maturin.rs/) and loaded through PyO3. Profiling decided what went into it: only the paths that were slow in Python on large images were moved, and every one of them keeps its Python implementation as the reference and the fallback. The profile, the benchmark and the reasons are in [`backend/perf/README.md`](backend/perf/README.md).
+
+| Kernel | Used by | Python code it replaces |
+| --- | --- | --- |
+| Printable-run scanner | Strings analyzer | ASCII, UTF-8 and UTF-16 regular expressions |
+| Rolling-hash chunker | Binary diff | NumPy prefix sums over each 4 MiB block |
+| Multi-pattern magic search (Aho-Corasick) | Signature engine | One large alternation regular expression |
+
+Results are identical with and without it (the tests in `backend/tests/test_native.py` compare both paths), so cached results stay valid either way. `GET /api/tools` shows whether it loaded (`fp-native`). Hashing and entropy stay in Python: they already run at C speed in `hashlib` and NumPy.
+
+Build it into a development venv:
+
+```bash
+cd backend
+.venv/bin/pip install -r native/requirements-build.txt
+.venv/bin/maturin develop --release -m native/Cargo.toml
+```
+
+Run the Rust unit tests with `cargo test --lib` in `backend/native/`, and the backend tests twice, once as usual and once with `FP_NATIVE=off` to cover the Python path. Re-run the profile with `.venv/bin/python -m perf.profile_hot_paths --size 256`.
 
 ## Storage
 
