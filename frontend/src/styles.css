@@ -1023,3 +1023,16 @@ body {
 .fp-breakall {
   word-break: break-all;
 }
+
+/* Phase 9: report section picker and component evidence. */
+.fp-report-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--eui-space-2, 8px) var(--eui-space-4, 16px);
+  margin-top: var(--eui-space-2, 8px);
+}
+
+.fp-subheading {
+  font-size: 1rem;
+  margin: 0 0 var(--eui-space-2, 8px);
+}

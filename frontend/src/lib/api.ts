@@ -835,6 +835,9 @@ export interface ViewLocation {
   rule?: string;
   finding?: number;
   category?: string;
+  /** Phase 9: vulnerability findings open the component they were matched on. */
+  component_id?: string;
+  cve?: string;
 }
 
 export interface ProjectFinding {

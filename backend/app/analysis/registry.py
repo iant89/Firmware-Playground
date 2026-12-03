@@ -330,6 +330,42 @@ ANALYZERS: dict[str, Analyzer] = {
             produces=("Functions added", "Functions removed", "Functions modified"),
             hidden=True,
         ),
+        # Phase 9 (app/sbom/): the inventory service runs the component scan on executables, kernels and package
+        # databases after the automatic plan; the feed reader and the disassembly export are helpers.
+        Analyzer(
+            name="component-scan",
+            title="Software components",
+            version="1.0.0",
+            description="Known programs and libraries with their versions, from version strings in binaries, opkg and dpkg "
+            "package databases and release files. The project inventory and SBOM are built from these results.",
+            entry="app.sbom.identify:scan_components",
+            summary="app.sbom.identify:summarize",
+            produces=("Components", "Versions", "Packages", "Licences"),
+            supports=frozenset({"ELF", "BINARY", "FIRMWARE", "PE", "TEXT", "CONFIGURATION", "COMPRESSED"}),
+            config=(ConfigField("mode", "choice", "binary", choices=("binary", "package-db", "release"), description="What to read: version strings, a package database or a release file."),),
+        ),
+        Analyzer(
+            name="vuln-feed",
+            title="Vulnerability feed reader",
+            version="1.0.0",
+            description="Reads an NVD JSON feed (1.1 or 2.0, optionally gzip-compressed) into compact entries with CPE ranges.",
+            entry="app.sbom.feed:read_feed",
+            summary=None,
+            produces=("Vulnerabilities", "CPE ranges"),
+            hidden=True,
+        ),
+        Analyzer(
+            name="disassembly-export",
+            title="Disassembly export",
+            version="1.0.0",
+            description="A text listing of every function in a code-analysis result.",
+            entry="app.exports.code:export_disassembly",
+            summary=None,
+            produces=("Disassembly listing",),
+            packages=("capstone",),
+            hidden=True,
+            input="manifest",
+        ),
         Analyzer(
             name="sqlite-viewer",
             title="SQLite viewer",

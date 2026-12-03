@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     # Largest file the binary diff accepts, per side.
     compare_max_file_bytes: int = 1024 * 1024 * 1024
 
+    # Phase 9. Build the component inventory (and match vulnerabilities) after the automatic analysis plan.
+    auto_inventory: bool = True
+    # Largest vulnerability feed upload (an NVD JSON file, gzip or plain), and the reader's limits in the sandbox.
+    vuln_feed_max_bytes: int = 1024 * 1024 * 1024
+    vuln_feed_timeout_s: int = 900
+    vuln_feed_max_result_bytes: int = 512 * 1024 * 1024
+    # Archive exports (directories, filesystems, binaries, whole projects) larger than this are refused.
+    export_max_bytes: int = 8 * 1024 * 1024 * 1024
+    # Finished archive exports kept per project; older ones are deleted when a new one finishes.
+    export_keep: int = 5
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 6 comparison in review).
+Last updated: 2026-12-03 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 6 comparison in review; Phase 9 reports, export, SBOM and CVEs in review).
 
 ---
 
@@ -241,6 +241,45 @@ Not done in Phase 6, and why:
 | Profile CPU-heavy operations | Not started | Only after profiling, per spec. |
 | Rust components via PyO3 | Skipped | Deferred until profiling shows a bottleneck. Spec v1.1 makes Rust optional. |
 | Benchmark against Python | Not started | |
+
+## Phase 9: Reports, export, SBOM and CVEs
+
+The spec defines Phases 1 to 8. Ian chose Phase 9 to cover spec sections 43 (reports) and 44 (export), plus two section 46 future features: SBOM generation and offline CVE matching.
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Component identification | Done | `backend/app/sbom/identify.py`, run as the `component-scan` analyzer in the sandbox and cached. Bounded byte patterns for version strings (BusyBox, OpenSSL, Dropbear, the Linux kernel, U-Boot, uClibc, glibc, dnsmasq, lighttpd, curl and others), file names that carry the real release (libc and zlib sonames), opkg and dpkg status files (only installed packages) and `os-release` / `openwrt_release`. A `build-inventory` job runs it after the analysis plan, merges results by product and version and records each piece of evidence with its path and offset. |
+| CPE and purl | Done | `backend/app/sbom/versions.py`. CPE 2.3 names with escaping, `pkg:generic` purls, and a tolerant version comparator for ranges. |
+| Offline vulnerability feeds | Done | NVD JSON 1.1 and 2.0, plain or gzip, uploaded as a raw body. Parsed as a stream in the sandbox with size, time and result limits; entries without CPE configurations are counted and skipped. Each feed records its SHA-256 and counts; a CVE already stored from an earlier feed is replaced by the newer entry. |
+| CVE matching | Partial | CPE vendor, product and version ranges (start and end, inclusive or exclusive, or an exact version) against each component. Every match is a `vulnerability-matcher` finding (CRITICAL and HIGH as critical, MEDIUM as warning, LOW as notice). All projects are matched again after a feed is imported or removed. Configurations that need two CPEs together (AND nodes) are matched on the vulnerable CPE alone, so a few matches may be wider than NVD's. |
+| SBOM | Done | CycloneDX 1.6 (with matched vulnerabilities, evidence and hashes) and SPDX 2.3, both JSON. Document ids are a UUID5 of the inventory digest, so output is reproducible. |
+| Reports | Done | `backend/app/reports/`. One outline, rendered as JSON, Markdown, HTML (self-contained, CSP, no scripts, light and dark) and PDF (fpdf2; DejaVu Sans when installed, else Latin-1 with replacements). Sections: firmware metadata and hashes, structures, filesystems, files, executables, architectures, dependencies, strings, findings, YARA, entropy, components, vulnerabilities, jobs and tool versions. Any subset can be picked. Long lists are capped and the report says so. |
+| Exports | Done | Any artifact's bytes, its analysis JSON, its disassembly and Ghidra's decompiled C, directly. Folders, filesystems, all executables and libraries, and the whole project as `export-archive` jobs writing `tar.gz` with a manifest and `SHA256SUMS`. Paths are sanitised; symlinks are stored as links. Archives over `FP_EXPORT_MAX_BYTES` fail cleanly, and only the newest `FP_EXPORT_KEEP` per project are kept. |
+| UI | Done | "Components & CVEs" tab (inventory, matches by severity, component table, component panel whose evidence opens the hex view, feed import), "Reports & export" tab, and an Export card on every artifact. A vulnerability finding opens its component. |
+
+Phase 9 checks:
+
+- Backend: all pytest tests pass (212, 28 new in `tests/test_phase9.py`): version and range logic, CPE escaping, identification on a built image with an opkg database, hostile inputs (huge lines, binary noise, malformed feeds), NVD 1.1 and 2.0 parsing, matching and findings, both SBOMs, every report format, archive layout and path sanitising, and the API end to end.
+- Frontend: 69 Vitest tests (5 new), typecheck and build.
+- Browser run against the real API: components, matches, evidence into the hex view, a finding opening its component, a project archive export, the PDF and the HTML report in light and dark. No horizontal scroll at phone width; no new console errors.
+
+Open for Phase 9 (needs Ian locally):
+
+- `docker compose up --build`: the image now installs `fonts-dejavu-core` and the new pins `fpdf2`, `pillow` and `fonttools`. Check the PDF report prints non-Latin text.
+- `alembic upgrade head` (new migration `40f7eeb1aea8` on `c6f2a9d41e07`). Phase 7 also adds a migration on that parent, so whichever merges second must re-point its `down_revision`.
+- Import a real NVD feed (for example a yearly `nvdcve-2.0-2024.json.gz`) and check the import time and memory, then the matches on a real vendor image.
+- A real firmware image: check the component list for false positives and misses.
+- The Linux installer (`scripts/install.sh`) does not install DejaVu fonts; the PDF still works with the fallback font.
+
+Not done in Phase 9, and why:
+
+- **OSV and other feed formats.** Only NVD JSON. OSV is keyed by ecosystem packages, which embedded firmware rarely maps to; it can be added as another reader.
+- **Components without a CPE.** Packages the registry cannot map to a vendor and product are listed and go in the SBOMs but are not matched, since guessing a CPE gives false matches.
+- **AND configurations.** See CVE matching above.
+- **Online feed download.** Skipped on purpose: the app stays offline, and feeds are imported by the user.
+- **Importing a project archive.** Exports only; restoring a project from its archive is not built.
+- **Files in the SBOM.** The SBOMs list components with their evidence paths, not every file in the image.
+- **Components in global search.** Components and CVEs are not yet search entries.
 
 ---
 

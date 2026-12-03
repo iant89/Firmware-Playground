@@ -37,6 +37,7 @@ const SOURCE_LABELS: Record<string, string> = {
   'config-analyzer': 'Configuration',
   'web-analyzer': 'Web application',
   'elf-analyzer': 'ELF',
+  'vulnerability-matcher': 'Vulnerabilities',
 };
 
 // --- Findings ---------------------------------------------------------------------------------
