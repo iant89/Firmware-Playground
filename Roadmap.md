@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 7 advanced research foundation in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 6 comparison merged; Phase 7 advanced research foundation in review).
 
 ---
 
@@ -28,6 +28,7 @@ Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discov
 | Database | Done | PostgreSQL via SQLAlchemy 2 (async, asyncpg). Schema managed by Alembic; migrations run on startup. Migration tests check that the head matches the models. |
 | Basic job system | Partial | Jobs persist in PostgreSQL. Two in-process asyncio workers, one handler per tool (`hash-firmware`, `discover-firmware`). Queued jobs are requeued after a restart, and running jobs are marked failed. Job parameters and live log lines are stored on the job. Not yet: retries, priorities, cancellation, job-level timeouts, dependencies. Extraction subprocesses do have resource limits (Phase 2). |
 | README with run steps | Done | Root `README.md`: prerequisites, setup, run commands, configuration, tests, API overview. |
+| Native Linux installer | Done | `scripts/install.sh`: system packages, Python, Node.js, PostgreSQL role and database, venv, frontend build, nginx site, systemd unit, health checks. Idempotent. Tested end to end (including a re-run and an upload through nginx) on Ubuntu 24.04, on a prepared host and in a clean container, both without systemd. Not yet run on dnf, pacman or zypper systems or under systemd, because those mirrors were not reachable from the test environment; see the note below. |
 | Frontend unit tests | Done | Vitest with jsdom and Testing Library, in `frontend/src/__tests__/`. Run with `npm run test`. |
 | Docker and Compose | Partial | `docker-compose.yml` runs PostgreSQL, the API (`backend/Dockerfile`) and the web UI (`frontend/Dockerfile`, nginx proxying `/api` and `/ws`). Compose config validates. Images are not built in this environment (no Docker daemon here); see Open. |
 | WebSocket progress | Done | `/ws/projects/{id}` streams every job update for a project. `/ws/jobs/{id}` streams one job, starting with its current state. Progress is published at 4 Hz at most. |
@@ -194,11 +195,32 @@ Not done in Phase 5, and why:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Firmware diff | Not started | |
-| Binary diff | Not started | |
-| Function diff | Not started | |
-| Filesystem diff | Not started | |
-| Analysis comparison | Not started | |
+| Firmware diff | Done | Section 23. A comparison picks a base (older) and target (newer) project and runs a `compare-firmware` job. Results are stored by `sha256(engine version, inputs digest)`; the digest covers both artifact trees, every analysis cache key used and the config, so a re-run with nothing changed reuses the stored result and a forced run recomputes it. A comparison is marked out of date when either project finishes a new hash, discovery or analysis job. Compare page (`#/compare`) with a list and create form, a "Compare with another version" card on each project, and a comparison view with Overview (metrics, image hashes, layout changes, reproducibility), Files, Functions, Binary, Strings, Config & executables and Findings tabs. |
+| Binary diff | Done | `backend/app/compare/binary.py`, run as the hidden `binary-diff` analyzer in the sandbox and cached. Content-defined chunking (vectorized rolling hash), runs of identical chunks collapsed, then aligned; changed regions are trimmed to the byte. Reports equal, inserted, deleted and replaced bytes, a similarity score and up to 20,000 regions, plus a unified text diff for small text files. Runs on the two images and on each modified file on demand. UI: a region map of both files, a regions table and a side-by-side hex view of each region. About 5.5 s for 64 MB. |
+| Function diff | Done | `backend/app/compare/functions.py`. Works from the Capstone results (run automatically for a side that lacks them) and uses Ghidra only when both sides have it. Each function gets an exact byte hash, a hash with addresses masked (image addresses, PC- and GP-relative operands), a MinHash of mnemonic 3-grams, callees and strings. Matching goes by name, then unique hash, then fuzzy similarity, then call-graph propagation, so stripped binaries match too. Status per function: modified, added, removed or unchanged (with a moved flag). UI: per-binary function table and a side-by-side instruction diff that ignores moved addresses. Runs automatically for up to `FP_COMPARE_MAX_BINARIES` modified ELF files; others on demand. |
+| Filesystem diff | Done | `backend/app/compare/filesystem.py`. Containers are matched by name (without the image name and offset), then by kind and type; files by path, with moves found by a unique SHA-256. Status: added, removed, modified, moved, metadata (mode or link target only) or unchanged, with `+ − ~` markers, filters, search and paging. Each modified file opens a text diff, binary diff or function diff. |
+| Analysis comparison | Done | `backend/app/compare/analysis.py`. Image and file hashes, layout, strings (added and removed, capped at 5,000 each), configuration values per file (DiffViewer), ELF security flags (with weakened protections called out), imports, exports and libraries, web endpoints, and findings (new, resolved, persisting, by severity). |
+
+Phase 6 checks:
+
+- Backend: all pytest tests pass (14 new in `tests/test_compare.py`): binary diff on inserts, deletes, replacements and identical files, hostile input (empty, huge, random), function diff on plain and stripped builds of a test `httpd` v1 and v2 (`tests/fixtures/elf/httpd2.c`), filesystem diff with moves and metadata changes, and API tests on two built images: the comparison, result reuse, forced re-runs, staleness, file pairs, findings and strings.
+- Frontend: 64 Vitest tests (8 new), typecheck and build.
+- End-to-end browser run against the real API on two built images: overview, files with a text diff, functions with the side-by-side code diff, binary region map and hex, config DiffViewer and findings. No console errors and no horizontal scroll at phone width.
+- Fixes to the Phase 4 Capstone disassembler found while testing the function diff (disassembly analyzer version 1.0.1, so old results are recomputed): a block stops at another function's entry, a jump into a named symbol or another section counts as a tail call, and `main` is found in stripped binaries through `__libc_start_main`.
+
+Open for Phase 6 (needs Ian locally):
+
+- `docker compose up --build` and `alembic upgrade head` (new migration `c6f2a9d41e07`, creating the `comparisons` table). The Phase 7 branch adds a migration on the same parent, so whichever merges second must re-point its `down_revision`.
+- Two real versions of a vendor image: check the file and function counts make sense and how long the comparison takes on a large image.
+- A function diff with Ghidra on both sides.
+
+Not done in Phase 6, and why:
+
+- **Control-flow graph diff.** Not started. The function diff compares instruction listings; a graph diff needs the graph view, which is still open from Phase 4.
+- **Function diff of raw images.** Only ELF files are diffed by function. Raw images need a known architecture and base address on both sides, which Phase 4 leaves to the user.
+- **Strings per file.** Strings are compared for the firmware image as a whole; changed strings inside each file are reached through the file's text or binary diff.
+- **Deep links from a region into the hex viewer.** The comparison shows its own side-by-side hex view; it does not open the artifact's hex viewer at the offset.
+- **Automatic function diff limit.** Only the first `FP_COMPARE_MAX_BINARIES` (default 50) modified ELF files are diffed by function automatically, to keep big comparisons bounded; the rest run when opened.
 
 ## Phase 7: Advanced Research
 
@@ -256,4 +278,5 @@ Not done in Phase 7, and why:
 - **`artifacts.path` changed meaning in Phase 2.** It is now the virtual path (`/router.bin`, `/usr/sbin/httpd`), as spec section 25 describes. The on-disk location moved to `storage_path`; the migration converts existing rows.
 - **SquashFS through PySquashfsImage (LGPL, pure Python).** Chosen over calling `unsquashfs` so the common case needs no external tool. It runs in the sandboxed extractor process like every other extractor.
 - **Redis or another external queue not used.** Spec 32 allows the implementation to be chosen during development. The in-process queue keeps Phase 1 small. Revisit when workers run in separate processes.
+- **Installer: no bundled Python.** On distributions without Python 3.12 (Debian 12, RHEL 8) the installer stops with a clear message instead of downloading a standalone Python build. Doing that would mean fetching and running a third-party binary; Docker is the supported route there. The dnf, pacman and zypper paths and the systemd unit follow those distributions' documented layouts but have not been run yet.
 - **QEMU and GDB (Phase 7).** Not in the API image at all: they live only in the separate research worker image (`backend/Dockerfile.research`). YARA (`yara-python`) is in the API image since Phase 5 and stays optional at runtime. Binwalk is an optional provider since Phase 2, and Ghidra an optional analyzer since Phase 4; both are left out of the API image unless asked for at build time.

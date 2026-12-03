@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     research_rootfs_max_bytes: int = 1 << 30
     research_max_result_bytes: int = 64 * 1024 * 1024
     research_trace_events: int = 20000
+    # Phase 6 comparison. Diffs that read firmware bytes run in the analysis sandbox with the limits above.
+    # Modified executables whose functions are compared automatically, per comparison (more can be diffed on demand).
+    compare_max_binaries: int = 50
+    # Largest file the binary diff accepts, per side.
+    compare_max_file_bytes: int = 1024 * 1024 * 1024
 
 
 @lru_cache

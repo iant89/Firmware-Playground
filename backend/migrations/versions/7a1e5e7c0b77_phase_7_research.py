@@ -1,7 +1,7 @@
 """phase 7 advanced research: research runs
 
 Revision ID: 7a1e5e7c0b77
-Revises: 3382cd4919af
+Revises: c6f2a9d41e07
 Create Date: 2026-12-01 08:40:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "7a1e5e7c0b77"
-down_revision: str | None = "3382cd4919af"
+down_revision: str | None = "c6f2a9d41e07"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

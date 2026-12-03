@@ -11,10 +11,37 @@ backend/      FastAPI API, PostgreSQL models, job runner, WebSocket feeds,
               firmware discovery (app/discovery), binary analyzers (app/analysis)
               and tool providers (app/tools)
 frontend/     React + TypeScript UI on ENTERPRISE-UI
-scripts/      vendor-enterprise-ui.sh rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
+scripts/      install.sh installs the whole stack on a Linux server; vendor-enterprise-ui.sh
+              rebuilds the ENTERPRISE-UI tarball in frontend/vendor/
 assets/brand/ brand kit (icons, favicons, splash). Web copies live in frontend/public/
 docs/         design specification and visual identity prompt
 ```
+
+## Install on a Linux server
+
+`scripts/install.sh` installs Firmware Playground natively with everything it needs: system packages, Python 3.12+, Node.js 22.12+ (a private copy under the install directory when the system one is too old), PostgreSQL with its own role and database, the backend virtual environment, the production frontend build, an nginx site for the web UI and a systemd service for the API.
+
+```bash
+git clone https://github.com/iant89/Firmware-Playground.git
+cd Firmware-Playground
+sudo ./scripts/install.sh
+```
+
+Then open `http://<host>:8000`. Common options:
+
+| Option | Meaning |
+| --- | --- |
+| `--with-binwalk` | Also install Binwalk and the extractors it calls |
+| `--with-ghidra --ghidra-url URL --ghidra-sha256 HASH` | Also install Ghidra (and a JDK 21) from a release zip, checked against its SHA-256 |
+| `--web-port PORT` / `--api-port PORT` | Port nginx serves the UI on (default 8000) and local API port (default 8080) |
+| `--prefix DIR` / `--data-dir DIR` | Install directory (default `/opt/firmware-playground`) and data directory (default `/var/lib/firmware-playground`) |
+| `--ref REF` | Clone this branch or tag instead of using the checkout the script is in |
+| `--no-nginx` / `--no-service` | Skip the web server or the API service |
+| `-y` | Do not ask for confirmation |
+
+Run `./scripts/install.sh --help` for the full list. Running it again upgrades in place and keeps the data, the database and its credentials. Settings go in `/etc/firmware-playground/firmware-playground.env` (the `FP_*` variables below); restart with `systemctl restart firmware-playground`. Every run writes a full log to `/var/log/firmware-playground/`.
+
+It supports apt (Debian, Ubuntu), dnf (Fedora, RHEL), pacman (Arch) and zypper (openSUSE). The distribution must offer Python 3.12 or newer; on Ubuntu releases older than 24.04 the installer adds the deadsnakes PPA for it. Debian 12 ships Python 3.11, so use Debian 13 or Docker there.
 
 ## Prerequisites
 
@@ -110,6 +137,8 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_GHIDRA_MAX_OUTPUT_BYTES` | `268435456` (256 MiB) | Largest export Ghidra may write |
 | `FP_GHIDRA_AUTO` | `false` | Run Ghidra automatically on ELF executables after discovery (slow) |
 | `FP_GHIDRA_AUTO_MAX` | `25` | Most files the automatic plan sends to Ghidra |
+| `FP_COMPARE_MAX_BINARIES` | `50` | Most modified ELF files a comparison diffs by function automatically; the rest run when opened |
+| `FP_COMPARE_MAX_FILE_BYTES` | `1073741824` (1 GiB) | Largest file the binary diff will read |
 | `FP_RESEARCH_ENABLED` | `true` | Offer emulation through the research worker |
 | `FP_RESEARCH_SPOOL` | `<data dir>/research-spool` | Directory shared with the research worker (the only thing they share) |
 | `FP_RESEARCH_WORKERS` | `1` | Concurrent research jobs (their own lane) |
@@ -234,6 +263,17 @@ npm run build
 | `GET /api/projects/{id}/yara/matches?download=true` | All YARA matches in the project, as JSON |
 | `GET /api/projects/{id}/search?q=&kind=&limit=` | Global search over artifacts, paths, strings, URLs, IPs, symbols, functions, decompiled code, config values, web endpoints, findings and YARA rules, grouped by kind |
 | `GET /api/projects/{id}/graph?focus=&limit=` | Artifact graph: an overview, or one artifact with its neighbours, relationships, YARA rules and functions |
+| `GET`, `POST /api/comparisons` | List comparisons, or start one (`{"base_project_id": "...", "target_project_id": "...", "name": "..."}`) |
+| `GET`, `DELETE /api/comparisons/{cid}` | One comparison (with `stale` when either project has newer results), or remove it |
+| `POST /api/comparisons/{cid}/run` | Run again (`{"force": true}` recomputes instead of reusing a stored result) |
+| `GET /api/comparisons/{cid}/overview` | Metrics, image hashes, layout changes and reproducibility details |
+| `GET /api/comparisons/{cid}/files?status=&q=&type=&offset=&limit=` | Changed files with their status (added, removed, modified, moved, metadata; `unchanged` on request) |
+| `GET /api/comparisons/{cid}/regions` | Changed regions of the two images |
+| `GET /api/comparisons/{cid}/functions` and `/functions/diff?a=&b=&status=&q=` | Function diff summary per binary, and one binary's functions |
+| `GET /api/comparisons/{cid}/strings?change=added\|removed` | Strings added or removed in the image |
+| `GET /api/comparisons/{cid}/analysis` | Config, ELF and web changes |
+| `GET /api/comparisons/{cid}/findings?change=new\|resolved&severity=` | New and resolved findings |
+| `POST /api/comparisons/{cid}/pairs`, `GET /api/comparisons/{cid}/pairs/{a_id}/{b_id}` | Diff one pair of files (binary, text and function diff) on demand, and read the result |
 | `GET /api/research/status` | Research worker heartbeat: isolation checks, tools (QEMU, GDB), and whether emulation and GDB can start |
 | `GET /api/projects/{id}/artifacts/{aid}/research/context` | Where an ELF file would run: its root filesystem and its path inside it |
 | `POST /api/projects/{id}/artifacts/{aid}/research/emulate` | Run an ELF file under QEMU in the research worker (`args`, `env`, `stdin` or `stdin_hex`, `timeout_s`, `strace`, `gdb: {breakpoints, max_stops}`, `use_rootfs`, `rootfs_artifact_id`). 409 while the worker is missing or not isolated |
@@ -312,6 +352,17 @@ YARA is optional. Without `yara-python`, the YARA analyzer reports itself as una
 Every finding has a severity (information, notice, warning or critical), a source analyzer and the artifact it belongs to, with a location (offset, line, address or endpoint) that opens the right viewer. Findings and search entries are rebuilt whenever an analyzer saves a result, so re-running an analyzer replaces its old findings.
 
 The project workspace has Findings, Search, Graph, Config & web and YARA tabs. The graph zooms, pans and filters by relationship, finds nodes, shows each node's relationships, and opens artifacts, functions and rules.
+
+## Comparison
+
+Phase 6 compares two firmware versions (spec section 23). Pick the older project as the base and the newer one as the target on the Compare page, or use "Compare with another version" on a project. A `compare-firmware` job then builds:
+
+- a **filesystem diff**: containers are matched by name, files by path, and moves by SHA-256. Each file is added, removed, modified, moved, metadata-only or unchanged.
+- a **binary diff** of the two images and of any modified file: content-defined chunking finds equal, inserted, deleted and replaced regions, with a region map and side-by-side hex.
+- a **function diff** of modified ELF files from the Capstone results (Ghidra when both sides have it). Functions are matched by name, hashes with addresses masked, instruction similarity and the call graph, so stripped binaries match too.
+- an **analysis comparison** of hashes, layout, strings, configuration values, ELF security flags, imports, exports and libraries, web endpoints and findings.
+
+The diff steps run in the analysis sandbox and are cached like analyzers. A comparison is stored by its inputs (both artifact trees, the analysis results it used and the engine version), so running it again with nothing changed reuses the result. It is marked out of date when either project gets new results.
 
 ## Advanced research
 

@@ -274,3 +274,33 @@ class ResearchRunRow(Base):
     created_at: Mapped[int] = mapped_column(BigInteger)
     started_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     ended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class ComparisonRow(Base):
+    """A comparison of two firmware projects (spec section 23). The project holding the older image is `base`, the newer
+    one `target`. The result body lives in the analysis cache under `result_key`, named by a digest of every input, so
+    the same inputs always give the same stored result."""
+
+    __tablename__ = "comparisons"
+    __table_args__ = (Index("ix_comparisons_projects", "base_project_id", "target_project_id"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    base_project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    target_project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # queued | running | complete | failed
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    engine_version: Mapped[str] = mapped_column(String(32))
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # Digest of both artifact trees and every analysis result the comparison read; the result's cache key derives from it.
+    inputs_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    result_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # File pairs diffed on demand: "a_id:b_id" -> {binary_key, functions_key, status, error, job_id}.
+    pairs: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    started_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    ended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

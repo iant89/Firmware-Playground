@@ -214,7 +214,7 @@ ANALYZERS: dict[str, Analyzer] = {
         Analyzer(
             name="disassembly",
             title="Disassembly",
-            version="1.0.0",
+            version="1.0.1",
             description="Capstone recursive-descent disassembly: functions, basic blocks, calls, imports through the PLT and GOT, "
             "cross-references and the strings code refers to.",
             entry="app.analysis.code:analyze_code",
@@ -295,6 +295,40 @@ ANALYZERS: dict[str, Analyzer] = {
             supports=frozenset({"DIRECTORY", "FILESYSTEM"}),
             input="manifest",
             auto="webroots",
+        ),
+        # Phase 6 comparison helpers (app/compare/). Hidden: the comparison service runs them, never the analysis plan.
+        Analyzer(
+            name="binary-diff",
+            title="Binary diff",
+            version="1.0.0",
+            description="Byte regions that are equal, inserted, deleted or replaced between two files (content-defined chunks), "
+            "and a unified diff when both are text.",
+            entry="app.compare.binary:diff_files",
+            summary="app.compare.binary:summarize",
+            produces=("Changed regions", "Similarity", "Text diff"),
+            packages=("numpy",),
+            hidden=True,
+        ),
+        Analyzer(
+            name="function-fingerprints",
+            title="Function fingerprints",
+            version="1.0.0",
+            description="Per-function byte and instruction hashes, MinHash of mnemonics, callees and strings, from a code-analysis result.",
+            entry="app.compare.functions:fingerprint_functions",
+            summary=None,
+            produces=("Function fingerprints",),
+            packages=("capstone", "pyelftools"),
+            hidden=True,
+        ),
+        Analyzer(
+            name="function-diff",
+            title="Function diff",
+            version="1.0.0",
+            description="Functions added, removed, modified and unchanged between two binaries.",
+            entry="app.compare.functions:diff_functions",
+            summary=None,
+            produces=("Functions added", "Functions removed", "Functions modified"),
+            hidden=True,
         ),
         Analyzer(
             name="sqlite-viewer",

@@ -27,6 +27,8 @@ import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
 import { BinariesView } from '../analysis/BinariesView';
 import { AnalysisProvider } from '../analysis/useAnalysis';
 import { ResearchView } from '../research/Research';
+import { compareApi, type Comparison } from '../compare/compareApi';
+import { comparisonHref } from '../compare/ComparisonsPage';
 
 interface Props {
   projectId: string;
@@ -65,7 +67,7 @@ export function ProjectWorkspace({ projectId }: Props) {
     void refresh();
     if (job.tool.startsWith('analyze-')) setAnalysisVersion((v) => v + 1);
     else if (job.tool.startsWith('research-')) setResearchVersion((v) => v + 1);
-    else setVersion((v) => v + 1);
+    else if (!job.tool.startsWith('compare-')) setVersion((v) => v + 1);
   });
 
   // Every "open this artifact" link (findings, search, graph, binaries) lands in the Files tab, at the view the link names.
@@ -120,6 +122,7 @@ export function ProjectWorkspace({ projectId }: Props) {
             <div className="fp-stack">
               <FirmwareSummary firmware={firmware} />
               <DiscoveryControls projectId={projectId} firmware={firmware} running={discovering} />
+              <CompareCard projectId={projectId} />
               <JobsPanel jobs={jobs} />
             </div>
           </TabPanel>
@@ -160,6 +163,37 @@ export function ProjectWorkspace({ projectId }: Props) {
       )}
     </div>
     </AnalysisProvider>
+  );
+}
+
+/** Firmware diff (spec section 23): comparisons this project is part of, and a link to start one. */
+function CompareCard({ projectId }: { projectId: string }) {
+  const [items, setItems] = useState<Comparison[] | null>(null);
+  useEffect(() => {
+    compareApi.list(projectId).then(setItems, () => setItems([]));
+  }, [projectId]);
+  return (
+    <Card title="Compare" subtitle="Diff this firmware against another version: files, functions, binary regions, strings, configuration and findings">
+      <div className="fp-stack">
+        {items && items.length > 0 && (
+          <ul className="fp-change-list">
+            {items.slice(0, 5).map((c) => (
+              <li key={c.id}>
+                <a className="fp-link" href={comparisonHref(c.id)}>
+                  {c.name}
+                </a>{' '}
+                <span className="fp-hint">{c.status === 'complete' ? `+${c.summary.files_added ?? 0} −${c.summary.files_removed ?? 0} ~${c.summary.files_modified ?? 0} files` : c.status}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div>
+          <Button size="sm" variant="secondary" onClick={() => (window.location.hash = `#/compare?base=${encodeURIComponent(projectId)}`)}>
+            Compare with another version
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }
 
