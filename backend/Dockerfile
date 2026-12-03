@@ -1,4 +1,29 @@
 # Firmware Playground API. Build from the backend/ directory (compose does this).
+
+# The Rust performance layer (spec section 30) is optional. It is built by default; build with
+# --build-arg WITH_RUST=false to leave it out, and the API uses its Python implementations.
+ARG WITH_RUST=true
+
+# Builds the fp_native wheel from native/ with a pinned Rust toolchain and maturin.
+FROM python:3.13-slim AS native-true
+ARG RUST_TOOLCHAIN=1.97.0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+ENV PATH=/root/.cargo/bin:$PATH
+COPY native/requirements-build.txt /src/native/requirements-build.txt
+RUN pip install --no-cache-dir -r /src/native/requirements-build.txt
+COPY native /src/native
+RUN maturin build --release --locked --compatibility linux -m /src/native/Cargo.toml -o /wheels
+
+# No Rust: an empty wheel directory.
+FROM python:3.13-slim AS native-false
+RUN mkdir /wheels
+
+FROM native-${WITH_RUST} AS native
+
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -43,6 +68,11 @@ RUN if [ "$WITH_GHIDRA" = "true" ]; then \
 # so migrations (alembic.ini, migrations/) are found next to the code.
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+# The Rust extension, when it was built. /api/tools reports whether it loaded.
+COPY --from=native /wheels /tmp/wheels
+RUN if ls /tmp/wheels/*.whl >/dev/null 2>&1; then pip install --no-cache-dir /tmp/wheels/*.whl; fi \
+    && rm -rf /tmp/wheels
 
 COPY alembic.ini ./
 COPY migrations ./migrations

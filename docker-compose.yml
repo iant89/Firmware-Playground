@@ -7,6 +7,9 @@
 # Binwalk is optional. Include it in the API image with:
 #   FP_WITH_BINWALK=true docker compose up --build
 #
+# The Rust performance layer is built into the API image by default. Leave it out with:
+#   FP_WITH_RUST=false docker compose up --build
+#
 # Ghidra is optional too. Include it with the release zip's URL and SHA-256:
 #   FP_WITH_GHIDRA=true FP_GHIDRA_URL=https://... FP_GHIDRA_SHA256=... docker compose up --build
 #
@@ -34,6 +37,7 @@ services:
       context: ./backend
       args:
         WITH_BINWALK: ${FP_WITH_BINWALK:-false}
+        WITH_RUST: ${FP_WITH_RUST:-true}
         WITH_GHIDRA: ${FP_WITH_GHIDRA:-false}
         GHIDRA_URL: ${FP_GHIDRA_URL:-}
         GHIDRA_SHA256: ${FP_GHIDRA_SHA256:-}

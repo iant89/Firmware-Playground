@@ -27,6 +27,8 @@ from typing import Any
 
 import numpy as np
 
+from app import native
+
 WINDOW = 48
 BLOCK = 4 << 20
 MIN_AVG_BITS = 11  # 2 KiB average chunk on small files
@@ -40,6 +42,7 @@ TEXT_LINE_CLIP = 400
 
 # Byte table for the rolling hash, derived from SHA-256 so it never changes between NumPy versions.
 _TABLE = np.array([int.from_bytes(hashlib.sha256(b"fp-cdc" + bytes([i])).digest()[:8], "little") for i in range(256)], dtype=np.uint64)
+_TABLE_LIST = [int(v) for v in _TABLE]  # the same table, for the Rust kernel
 _MULT = 0x9E3779B97F4A7C15  # odd, so it has an inverse modulo 2**64
 _MULT_INV = pow(_MULT, -1, 1 << 64)
 
@@ -89,6 +92,9 @@ class _Chunker:
         n = len(data)
         if n < WINDOW:
             return np.empty(0, dtype=np.int64)
+        if native.ext is not None:
+            ends = native.ext.cdc_candidates(data, max(WINDOW - 1, len(self.tail)), _TABLE_LIST, _MULT, WINDOW, int(self._shift))
+            return np.asarray(ends, dtype=np.int64) + start + 1
         values = _TABLE[np.frombuffer(data, dtype=np.uint8)]
         weighted = values * self._inv[:n]
         prefix = np.zeros(n + 1, dtype=np.uint64)

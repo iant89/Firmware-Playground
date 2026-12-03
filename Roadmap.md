@@ -9,7 +9,7 @@ This file tracks implementation against the phases in
 - **Not started**: planned, no code yet.
 - **Skipped**: deliberately not done for now. The reason is given.
 
-Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 6 comparison in review).
+Last updated: 2026-12-01 (Phase 1 merged in PR #2 to #4; Phase 2 firmware discovery merged; Phase 3 binary analysis merged; Phase 4 reverse engineering merged; Phase 5 intelligence merged; Phase 6 comparison merged; Phase 8 performance in review).
 
 ---
 
@@ -238,14 +238,32 @@ Not done in Phase 6, and why:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Profile CPU-heavy operations | Not started | Only after profiling, per spec. |
-| Rust components via PyO3 | Skipped | Deferred until profiling shows a bottleneck. Spec v1.1 makes Rust optional. |
-| Benchmark against Python | Not started | |
+| Identify CPU-heavy operations | Done | `backend/perf/profile_hot_paths.py` times hashing, entropy, signature scanning, strings and the binary diff on 256 MiB firmware-like, random and erased images, with a cProfile breakdown. Results and decisions are in `backend/perf/README.md`. Slow paths: strings (8 to 15 MiB/s), binary diff (30 MiB/s) and signature scanning of compressed data (56 MiB/s). |
+| Implement selected components in Rust | Done | Crate `fp-native` in `backend/native/`: printable-run scanner (strings), rolling-hash chunk candidates (binary diff) and an Aho-Corasick magic search (signature engine). |
+| Expose Rust components through PyO3 | Done | PyO3 0.30 with the stable ABI (one wheel for CPython 3.12 and newer), built with maturin. Kernels read bytes or `mmap` buffers in place and release the GIL. `app/native.py` loads it; `/api/tools` reports it as `fp-native`. |
+| Benchmark against Python implementation | Done | Same script, both backends. On 256 MiB: strings 4.9x to 29x faster, binary diff 8x (16.9 s to 2.1 s), signature scan 9x to 28x. Results are identical; `tests/test_native.py` compares both paths. |
+| Retain Python implementation where performance is sufficient | Done | Hashing (156 to 222 MiB/s, in `hashlib`) and entropy (112 to 193 MiB/s, NumPy) stay Python, as do string classification (capped at 200,000 strings), signature validation, diff alignment and extraction. Every Rust kernel keeps its Python twin as the reference and fallback (`FP_NATIVE=off`). |
+| Docker build | Partial | The API image builds the wheel in a separate stage with Rust 1.97.0 and maturin 1.16.0 (`WITH_RUST`, on by default; `FP_WITH_RUST=false` leaves it out). The same maturin command was run outside Docker and the wheel installs into a clean venv. The image itself has not been built here (no Docker daemon), and the rustup download was blocked by this environment's proxy. |
+| Native installer | Partial | `--with-rust` installs a private Rust toolchain under the install dir and builds the wheel into the venv; a failure is a warning and the Python code is used. The build and status steps were run against a test prefix; the rustup download could not be (proxy). |
+
+Phase 8 checks:
+
+- Rust: 5 unit tests (`cargo test --lib` in `backend/native/`).
+- Backend: 194 tests pass with the Rust layer (9 new in `test_native.py`) and again with `FP_NATIVE=off`, where the 9 are skipped.
+- Fixed a flaky Phase 1 test (`test_upload_hashes_and_job_completes`) that failed when discovery finished and queued analysis before the job list was read.
+
+Open for Phase 8:
+
+- Build the API image with and without `FP_WITH_RUST` and check `/api/tools` shows `fp-native` as installed (with) or not (without).
+- Run `install.sh --with-rust` on a real host.
+- Profile on real vendor firmware and a slower or ARM machine; the numbers above come from synthetic images on one cloud x86 machine.
 
 ---
 
 ## Skipped and changed decisions
 
+- **Rust only for three kernels (Phase 8).** The profile showed hashing and entropy already run at C speed through `hashlib` and NumPy, so they stay Python. See `backend/perf/README.md` for each decision.
+- **Rust crate in `backend/native/`, not a top-level `rust/`.** It keeps the API's Docker build context (`backend/`) unchanged, so the default `docker compose up --build` and the existing `.dockerignore` keep working.
 - **Rust backend removed.** The first Phase 1 draft used Rust (axum). Spec v1.1 moved the backend to Python and FastAPI and makes Rust an optional later step in Phase 8. The Rust crates were deleted from this branch.
 - **Signature scanner moved to Phase 2.** Spec v1.1 Phase 1 does not include it. The Rust version was removed with the Rust backend; Phase 2 rebuilt it in Python.
 - **Rescan endpoint.** Removed in Phase 1 with the old scanner. Phase 2 brings it back as `POST /api/projects/{id}/discovery`.
