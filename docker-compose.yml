@@ -10,6 +10,10 @@
 # Ghidra is optional too. Include it with the release zip's URL and SHA-256:
 #   FP_WITH_GHIDRA=true FP_GHIDRA_URL=https://... FP_GHIDRA_SHA256=... docker compose up --build
 #
+# Emulation and GDB (Phase 7) run in a separate, isolated research worker. Start it with:
+#   docker compose --profile research up --build
+# Without it everything else works, and the Research tab says the worker is not running.
+#
 # Set FP_POSTGRES_PASSWORD in the environment or a .env file to change the database password.
 name: firmware-playground
 
@@ -50,11 +54,39 @@ services:
       FP_DISCOVERY_MAX_DEPTH: ${FP_DISCOVERY_MAX_DEPTH:-8}
       FP_GHIDRA_AUTO: ${FP_GHIDRA_AUTO:-false}
       FP_GHIDRA_MAX_MEMORY: ${FP_GHIDRA_MAX_MEMORY:-2G}
+      FP_RESEARCH_SPOOL: /spool
     volumes:
       - fpdata:/data
+      - research-spool:/spool
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Runs firmware code (QEMU user mode, GDB), so it gets a stronger boundary than the API (spec 36):
+  # no network at all, read-only root filesystem, no capabilities, no new privileges, non-root, limits,
+  # and no access to the project data. It talks to the API only through the spool volume.
+  research-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.research
+    profiles: ["research"]
+    network_mode: none
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 256
+    mem_limit: ${FP_RESEARCH_MEMORY:-2g}
+    cpus: ${FP_RESEARCH_CPUS:-2}
+    tmpfs:
+      - /work:size=2g,mode=1777
+      - /tmp:size=64m
+    volumes:
+      - research-spool:/spool
     restart: unless-stopped
 
   web:
@@ -68,3 +100,4 @@ services:
 volumes:
   pgdata:
   fpdata:
+  research-spool:

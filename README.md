@@ -139,6 +139,17 @@ Backend settings are read from environment variables, or from a `.env` file in `
 | `FP_GHIDRA_AUTO_MAX` | `25` | Most files the automatic plan sends to Ghidra |
 | `FP_COMPARE_MAX_BINARIES` | `50` | Most modified ELF files a comparison diffs by function automatically; the rest run when opened |
 | `FP_COMPARE_MAX_FILE_BYTES` | `1073741824` (1 GiB) | Largest file the binary diff will read |
+| `FP_RESEARCH_ENABLED` | `true` | Offer emulation through the research worker |
+| `FP_RESEARCH_SPOOL` | `<data dir>/research-spool` | Directory shared with the research worker (the only thing they share) |
+| `FP_RESEARCH_WORKERS` | `1` | Concurrent research jobs (their own lane) |
+| `FP_RESEARCH_HEARTBEAT_MAX_AGE_S` | `15` | A worker silent for longer is treated as stopped |
+| `FP_RESEARCH_EMULATE_TIMEOUT_S` | `30` | Default time limit for one emulation run |
+| `FP_RESEARCH_EMULATE_MAX_TIMEOUT_S` | `600` | Largest time limit a user may ask for |
+| `FP_RESEARCH_MEMORY_BYTES` | `1073741824` (1 GiB) | Data-segment limit for the emulated program (QEMU) |
+| `FP_RESEARCH_ROOTFS_MAX_ENTRIES` | `50000` | Most entries copied into an emulated root filesystem |
+| `FP_RESEARCH_ROOTFS_MAX_BYTES` | `1073741824` (1 GiB) | Most bytes copied into an emulated root filesystem |
+| `FP_RESEARCH_MAX_RESULT_BYTES` | `67108864` (64 MiB) | Largest result the API accepts from the worker |
+| `FP_RESEARCH_TRACE_EVENTS` | `20000` | Syscall events kept per run (counts and the behaviour summary cover all of them) |
 
 The frontend dev server reads `FP_API_URL` (default `http://127.0.0.1:8080`) to find the backend.
 
@@ -164,6 +175,14 @@ Ghidra is not in the API image by default either. To include it with a headless 
 FP_WITH_GHIDRA=true FP_GHIDRA_URL=https://github.com/.../ghidra_<version>_PUBLIC_<date>.zip \
   FP_GHIDRA_SHA256=<sha256 from the release page> docker compose up --build
 ```
+
+The research worker (Phase 7: emulation and GDB) is a separate container in the `research` profile. It runs with no network, a read-only root filesystem, no capabilities, `no-new-privileges`, a non-root user, memory, CPU and process limits, and without the project data volume:
+
+```bash
+docker compose --profile research up --build
+```
+
+Without it the rest of the app works, and the Research tab says the worker is not running.
 
 The web container serves the built UI with nginx and proxies `/api` and `/ws` to the API.
 
@@ -235,7 +254,7 @@ npm run build
 | `GET /api/projects/{id}/artifacts/{aid}/boundaries` | Layout regions, child artifacts and ELF sections, for the hex viewer |
 | `GET`, `POST /api/projects/{id}/artifacts/{aid}/annotations` | Hex viewer bookmarks and annotations |
 | `PATCH`, `DELETE /api/projects/{id}/annotations/{nid}` | Edit or remove one |
-| `GET /api/projects/{id}/findings` | Findings across the project, most severe first. Filters: `severity` (repeatable), `source` (repeatable), `artifact_id`, `q`, `offset`, `limit`. Includes counts by severity and source |
+| `GET /api/projects/{id}/findings` | Findings across the project, most severe first. Filters: `severity` (repeatable), `source` (repeatable), `artifact_id`, `category_prefix` (repeatable, for example `dynamic:`), `q`, `offset`, `limit`. Includes counts by severity and source |
 | `GET /api/projects/{id}/findings/{fid}` | One finding with its location |
 | `GET /api/yara` | Whether YARA is installed, its version, and the built-in and custom rules |
 | `POST /api/yara/rules` | Import a custom rule file (`{"name": "...", "source": "rule ..."}`). Checked by compiling it; `include` is refused |
@@ -255,6 +274,13 @@ npm run build
 | `GET /api/comparisons/{cid}/analysis` | Config, ELF and web changes |
 | `GET /api/comparisons/{cid}/findings?change=new\|resolved&severity=` | New and resolved findings |
 | `POST /api/comparisons/{cid}/pairs`, `GET /api/comparisons/{cid}/pairs/{a_id}/{b_id}` | Diff one pair of files (binary, text and function diff) on demand, and read the result |
+| `GET /api/research/status` | Research worker heartbeat: isolation checks, tools (QEMU, GDB), and whether emulation and GDB can start |
+| `GET /api/projects/{id}/artifacts/{aid}/research/context` | Where an ELF file would run: its root filesystem and its path inside it |
+| `POST /api/projects/{id}/artifacts/{aid}/research/emulate` | Run an ELF file under QEMU in the research worker (`args`, `env`, `stdin` or `stdin_hex`, `timeout_s`, `strace`, `gdb: {breakpoints, max_stops}`, `use_rootfs`, `rootfs_artifact_id`). 409 while the worker is missing or not isolated |
+| `GET /api/projects/{id}/research/runs?artifact_id=` | Emulation runs, newest first |
+| `GET /api/projects/{id}/research/runs/{rid}` | One run with its result: output, behaviour summary, GDB stops |
+| `GET /api/projects/{id}/research/runs/{rid}/syscalls?name=&q=&failed=` | The run's system calls, filtered and paged |
+| `POST /api/projects/{id}/research/runs/{rid}/cancel` | Cancel a queued or running run |
 | `GET /api/projects/{id}/jobs` | Jobs in a project, newest first |
 | `GET /api/jobs/{id}` | One job |
 | `WS /ws/projects/{id}` | Stream of job updates for a project |
@@ -338,10 +364,31 @@ Phase 6 compares two firmware versions (spec section 23). Pick the older project
 
 The diff steps run in the analysis sandbox and are cached like analyzers. A comparison is stored by its inputs (both artifact trees, the analysis results it used and the engine version), so running it again with nothing changed reuses the result. It is marked out of date when either project gets new results.
 
+## Advanced research
+
+Phase 7 runs firmware programs under emulation (spec sections 46 and 47). Firmware is hostile, so this never happens in the API. It happens in the **research worker** (`python -m app.research.worker`), which gets a stronger boundary than the static analyzers (spec section 36):
+
+- **Its own container** (`research-worker` in Compose): no network at all, read-only root filesystem, no capabilities, `no-new-privileges`, non-root, memory, CPU and process limits. It does not mount the project data. The API copies each run's inputs into a shared spool directory, and that directory is the only thing the two containers share.
+- **It checks itself.** At startup and every few seconds the worker checks from the inside that it has no network interface besides loopback and no route out, is not root, holds no capabilities, has `no_new_privs`, and cannot see writable project data. It reports this in a heartbeat. It refuses every task while a required check fails, and the API refuses to queue runs while the heartbeat is missing, stale or failing. No setting turns these checks off.
+- **Inside the worker, each run gets more limits.** QEMU starts through `launcher.py`, which applies rlimits and installs a seccomp filter. The filter makes every `execve` from the emulated program fail, so `system("/bin/sh ...")` is recorded in the trace and refused rather than running the worker's own shell. Where the kernel supports Landlock, the launcher also limits file access to the run's workspace and read-only system directories. A time limit kills the program and anything it started. Each run gets a fresh workspace that is deleted afterwards.
+
+What a run gives you:
+
+| Feature | How |
+| --- | --- |
+| QEMU | User-mode emulation (`qemu-<target> -L <rootfs>`). The target comes from the ELF header: ARM, AArch64, MIPS (o32, n32, 64), x86, PowerPC, RISC-V, SuperH, SPARC and more. The firmware's extracted root filesystem (or root tarball) is copied into the workspace. Paths are normalised and link targets rewritten so nothing points outside it |
+| Syscall tracing | QEMU's `-strace` log, parsed into events plus a summary: files opened (and missing), sockets and ports bound, programs it tried to start, devices, signals. These become findings (`dynamic:*`, source `emulation`): listening ports, shell commands, sensitive files, flash/NVRAM devices, crashes |
+| GDB | QEMU's GDB stub on loopback and `gdb-multiarch` in batch mode. Breakpoints by address (as in the Code view; PIE binaries are rebased) or symbol name. At each stop it records registers, a backtrace and stack words |
+
+In the UI, an ELF file's **Dynamic** tab runs it (arguments, environment, standard input, time limit, GDB breakpoints) and shows output, behaviour, GDB stops and a filterable syscall list. The project's **Research** tab shows the worker's isolation checks and tools, every run, and the behaviour findings.
+
+Full-system emulation (booting the firmware's kernel), network simulation, interactive GDB, symbolic execution and vulnerability detection are not built yet; see Roadmap.md.
+
 ## Storage
 
 - The uploaded firmware is written to `data/projects/<id>/firmware/original.bin` and made read-only. The system never modifies it.
 - Extracted and carved artifacts are stored read-only in `data/projects/<id>/artifacts/<sha256 prefix>/<sha256>`. Identical content is stored once. Re-running discovery replaces them.
 - Analysis results are stored once per cache key as gzip-compressed JSON in `data/cache/analysis/`, read-only. Result rows, findings, search entries, custom YARA rules, bookmarks and annotations are in PostgreSQL. Global search uses `pg_trgm` indexes; the migration creates the extension.
+- Research run results are JSON files in `data/projects/<id>/research/<run>.json`; the run rows (with a summary, the worker's isolation report and tool versions) are in PostgreSQL.
 - Metadata (projects, artifacts, relationships, extractions, signature hits, jobs) is stored in PostgreSQL. Large binaries stay on disk, as the spec requires.
 - Jobs are not retried or cancelled yet. A job that was running during a restart is marked failed.

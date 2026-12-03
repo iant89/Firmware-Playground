@@ -51,6 +51,20 @@ class Settings(BaseSettings):
     ghidra_auto: bool = False
     ghidra_auto_max: int = 25
 
+    # Phase 7 advanced research. Emulation and GDB run only in the isolated research worker
+    # (`python -m app.research.worker`, the `research-worker` Compose service). The API talks to it through
+    # this shared spool directory and refuses research jobs while the worker is missing or not isolated.
+    research_enabled: bool = True
+    research_spool: Path | None = None  # default: <data_dir>/research-spool
+    research_workers: int = 1
+    research_heartbeat_max_age_s: int = 15
+    research_emulate_timeout_s: int = 30
+    research_emulate_max_timeout_s: int = 600
+    research_memory_bytes: int = 1 << 30
+    research_rootfs_max_entries: int = 50000
+    research_rootfs_max_bytes: int = 1 << 30
+    research_max_result_bytes: int = 64 * 1024 * 1024
+    research_trace_events: int = 20000
     # Phase 6 comparison. Diffs that read firmware bytes run in the analysis sandbox with the limits above.
     # Modified executables whose functions are compared automatically, per comparison (more can be diffed on demand).
     compare_max_binaries: int = 50

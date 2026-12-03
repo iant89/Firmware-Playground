@@ -11,6 +11,7 @@ from app.api import compare as compare_api
 from app.api import discovery as discovery_api
 from app.api import graph as graph_api
 from app.api import intelligence as intelligence_api
+from app.api import research as research_api
 from app.api import routes, ws
 from app.config import Settings, get_settings
 from app.db.base import make_engine, make_sessionmaker
@@ -19,6 +20,7 @@ from app.jobs.analysis import AnalysisService
 from app.jobs.compare import ComparisonService
 from app.jobs.discovery import DiscoveryService
 from app.jobs.runner import JobRunner
+from app.research.service import ResearchService
 from app.storage.files import FileStore
 from app.websocket.hub import Hub
 
@@ -37,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runner = JobRunner(sessions, hub, files, workers=settings.job_workers)
         discovery = DiscoveryService(settings, runner)
         analysis = AnalysisService(settings, runner)
+        research = ResearchService(settings, runner)
         compare = ComparisonService(settings, runner, analysis)
         app.state.settings = settings
         app.state.engine = engine
@@ -46,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.runner = runner
         app.state.discovery = discovery
         app.state.analysis = analysis
+        app.state.research = research
         app.state.compare = compare
         await runner.start()
         try:
@@ -61,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(code_api.router)
     app.include_router(intelligence_api.router)
     app.include_router(graph_api.router)
+    app.include_router(research_api.router)
     app.include_router(compare_api.router)
     app.include_router(ws.router)
     return app

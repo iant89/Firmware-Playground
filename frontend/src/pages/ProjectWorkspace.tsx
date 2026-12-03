@@ -26,6 +26,7 @@ import { StructureView } from '../discovery/StructureView';
 import { ArtifactAnalysis } from '../analysis/ArtifactAnalysis';
 import { BinariesView } from '../analysis/BinariesView';
 import { AnalysisProvider } from '../analysis/useAnalysis';
+import { ResearchView } from '../research/Research';
 import { compareApi, type Comparison } from '../compare/compareApi';
 import { comparisonHref } from '../compare/ComparisonsPage';
 
@@ -44,6 +45,8 @@ export function ProjectWorkspace({ projectId }: Props) {
   const [version, setVersion] = useState(0);
   // Bumped when an analysis job finishes, so analysis views reload without resetting the file tree.
   const [analysisVersion, setAnalysisVersion] = useState(0);
+  // Bumped when a research run finishes.
+  const [researchVersion, setResearchVersion] = useState(0);
   const [focus, setFocus] = useState<OpenRequest | null>(null);
 
   const refresh = useCallback(async () => {
@@ -63,6 +66,7 @@ export function ProjectWorkspace({ projectId }: Props) {
   const jobs = useProjectJobs(projectId, (job) => {
     void refresh();
     if (job.tool.startsWith('analyze-')) setAnalysisVersion((v) => v + 1);
+    else if (job.tool.startsWith('research-')) setResearchVersion((v) => v + 1);
     else if (!job.tool.startsWith('compare-')) setVersion((v) => v + 1);
   });
 
@@ -111,6 +115,7 @@ export function ProjectWorkspace({ projectId }: Props) {
             <Tab value="graph">Graph</Tab>
             <Tab value="configweb">Config &amp; web</Tab>
             <Tab value="yara">YARA</Tab>
+            <Tab value="research">Research</Tab>
             <Tab value="artifacts">Artifacts</Tab>
           </TabList>
           <TabPanel value="overview">
@@ -148,6 +153,9 @@ export function ProjectWorkspace({ projectId }: Props) {
           <TabPanel value="graph">{tab === 'graph' && <GraphView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
           <TabPanel value="configweb">{tab === 'configweb' && <ConfigWebView projectId={projectId} onOpen={openInFiles} />}</TabPanel>
           <TabPanel value="yara">{tab === 'yara' && <YaraRulesView projectId={projectId} firmwareId={firmware.id} />}</TabPanel>
+          <TabPanel value="research">
+            {tab === 'research' && <ResearchView projectId={projectId} onOpen={openInFiles} version={researchVersion} />}
+          </TabPanel>
           <TabPanel value="artifacts">
             <ArtifactsTab projectId={projectId} version={version} />
           </TabPanel>
@@ -314,7 +322,7 @@ function JobsPanel({ jobs }: { jobs: Job[] }) {
               />
               {job.output && <span>{job.output}</span>}
               {job.error && <MessageStrip tone="error">{job.error}</MessageStrip>}
-              {(job.tool === 'discover-firmware' || job.tool.startsWith('analyze-')) && job.logs.length > 1 && (
+              {(job.tool === 'discover-firmware' || job.tool.startsWith('analyze-') || job.tool.startsWith('research-')) && job.logs.length > 1 && (
                 <details>
                   <summary>Log ({job.logs.length} lines)</summary>
                   <pre className="fp-log fp-mono">{job.logs.join('\n')}</pre>

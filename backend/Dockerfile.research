@@ -1,0 +1,32 @@
+# Firmware Playground research worker (spec sections 36 and 47). Build from the backend/ directory;
+# compose builds it for the `research` profile:
+#   docker compose --profile research up --build
+#
+# Runs QEMU user-mode emulation and GDB for the Phase 7 dynamic analysis. The container is the
+# isolation boundary: Compose runs it with no network, a read-only root filesystem, no capabilities,
+# no-new-privileges, as a non-root user, with memory, CPU and process limits, and without the project
+# data volume. It only shares the spool volume with the API. The worker checks all of this itself at
+# startup and refuses work if a required check fails.
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    FP_RESEARCH_SPOOL=/spool \
+    FP_RESEARCH_WORK=/work \
+    FP_DATA_DIR=/data
+
+# QEMU user mode for every target Debian ships, and GDB with Python support for any architecture.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends qemu-user gdb-multiarch \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+# The worker uses only the standard library; it needs none of the API's Python packages.
+COPY app ./app
+
+RUN useradd --system --uid 10001 --home /work worker \
+    && mkdir -p /spool /work \
+    && chown worker /spool /work
+USER worker
+
+CMD ["python", "-m", "app.research.worker"]
